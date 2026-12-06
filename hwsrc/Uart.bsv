@@ -15,6 +15,10 @@ function Reg#(t) roReg(t v) =
 typedef struct {
   Bool parity;
   Bool flowctrl;
+  Bool rs485;
+  Bool modbus;
+  Bool lin;
+  Bool dmaReq;
 } UartCfg;
 
 // cts/rts 无论开不开流控都在接口上。类型不能随配置变形，而关掉时它们退化成
@@ -28,11 +32,29 @@ interface UartPins;
   (* always_ready, result = "rts_n" *) method Bit#(1) rts;
 endinterface
 
+interface UartRs485Pins;
+  (* always_ready, result = "rs485_de" *) method Bit#(1) de;
+endinterface
+
+interface UartDmaPins;
+  (* always_ready, result = "dma_tx_req" *) method Bit#(1) tx_req;
+  (* always_ready, result = "dma_rx_req" *) method Bit#(1) rx_req;
+endinterface
+
 interface UartIfc#(numeric type aw, numeric type dw, numeric type fifoDepth);
   interface RegIf#(aw, dw) regs;
   interface UartPins       pins;
+  interface UartRs485Pins  rs485;
+  interface UartDmaPins    dma;
   (* always_ready *) method Bool irq;
 endinterface
+
+function Bit#(16) crc16Modbus(Bit#(16) crc, Bit#(8) b);
+  Bit#(16) c = crc ^ zeroExtend(b);
+  for (Integer i = 0; i < 8; i = i + 1)
+    c = (c[0] == 1) ? ((c >> 1) ^ 16'hA001) : (c >> 1);
+  return c;
+endfunction
 
 // 队列占用数的宽度：既要放得下深度，也要放得下水线门限那三位
 typedef TMax#(TAdd#(TLog#(TAdd#(n, 1)), 1), 4) LevelW#(numeric type n);
@@ -40,10 +62,11 @@ typedef TMax#(TAdd#(TLog#(TAdd#(n, 1)), 1), 4) LevelW#(numeric type n);
 module mkUart#(UartCfg cfg)(UartIfc#(aw, dw, fifoDepth))
     provisos (Mul#(TDiv#(dw, 8), 8, dw), Add#(_a, 8, aw),
               Add#(_b, 1, dw), Add#(_c, 8, dw), Add#(_d, 3, dw), Add#(_e, 16, dw),
-              Add#(_f, 3, LevelW#(fifoDepth)));
+              Add#(_f, 3, LevelW#(fifoDepth)), Add#(_g, 32, dw));
 
   UartRegsIfc#(aw, dw, fifoDepth) r <- mkUartRegs(
-      UartRegsCfg { parity: cfg.parity, flowctrl: cfg.flowctrl });
+      UartRegsCfg { parity: cfg.parity, flowctrl: cfg.flowctrl,
+                    rs485: cfg.rs485, modbus: cfg.modbus, lin: cfg.lin });
 
   // 去守卫按端口给，不一刀切：软件那一端走 always_ready 的总线方法，必须无守卫；
   // 硬件那一端走规则，带守卫才对——一刀切 mkUG* 会让规则去 deq 空队列。
@@ -78,6 +101,116 @@ module mkUart#(UartCfg cfg)(UartIfc#(aw, dw, fifoDepth))
   Wire#(Bit#(1)) rxLine <- mkBypassWire;
   Wire#(Bit#(1)) ctsLine <- mkBypassWire;
   Reg#(Bit#(1))  rxSync <- mkReg(1);
+
+  Reg#(Bit#(2))  swIrq      <- mkReg(0);
+  Wire#(Bit#(2)) irqSetW    <- mkDWire(0);
+  Wire#(Bit#(2)) irqClrW    <- mkDWire(0);
+  Wire#(Bool)    mbCrcInitW <- mkDWire(False);
+  Wire#(Bool)    mbIdleClrW <- mkDWire(False);
+  Wire#(Bool)    linTxBrkW  <- mkDWire(False);
+  Wire#(Bool)    linBrkClrW <- mkDWire(False);
+
+  Reg#(Bool)     mbCrcInitPend[2]  <- mkCReg(2, False);
+  Reg#(Bool)     mbIdleClrPend[2]  <- mkCReg(2, False);
+  Reg#(Bool)     linTxBrkPend[2]   <- mkCReg(2, False);
+  Reg#(Bool)     linBrkClrPend[2]  <- mkCReg(2, False);
+
+  rule track_sw_irq;
+    swIrq <= (swIrq | irqSetW) & ~irqClrW;
+  endrule
+
+  rule mark_proto;
+    if (mbCrcInitW)  mbCrcInitPend[1]  <= True;
+    if (mbIdleClrW) mbIdleClrPend[1] <= True;
+    if (linTxBrkW)  linTxBrkPend[1]  <= True;
+    if (linBrkClrW) linBrkClrPend[1] <= True;
+  endrule
+
+  // RS-485 DE 尾随延时
+  Reg#(Bit#(24)) rs485Trail <- mkReg(0);
+  if (cfg.rs485) begin
+    rule step_rs485;
+      if (r.rs485_ctrl_en == 0) rs485Trail <= 0;
+      else if (txBit != 0 || txq.notEmpty)
+        rs485Trail <= zeroExtend(r.rs485_ctrl_trail) * (zeroExtend(r.div) + 1);
+      else if (rs485Trail != 0)
+        rs485Trail <= rs485Trail - 1;
+    endrule
+  end
+
+  // Modbus-RTU 硬件 CRC-16 与 3.5 字符静默检测
+  Reg#(Bit#(16)) mbCrc     = roReg(16'hFFFF);
+  Reg#(Bool)     mbIdle    = roReg(False);
+  Reg#(Bool)     mbSeen    = roReg(False);
+  Reg#(Bit#(22)) mbTimer   = roReg(0);
+  RWire#(Bit#(8)) mbRxByte <- mkRWire;
+  PulseWire       rxBusyPw <- mkPulseWire;
+  if (cfg.modbus) begin
+    mbCrc   <- mkReg(16'hFFFF);
+    mbIdle  <- mkReg(False);
+    mbSeen  <- mkReg(False);
+    mbTimer <- mkReg(0);
+    rule step_modbus;
+      if (mbCrcInitPend[0]) begin
+        mbCrc <= 16'hFFFF;
+        mbCrcInitPend[0] <= False;
+      end else if (r.modbus_ctrl_en == 1 &&& mbRxByte.wget matches tagged Valid .b)
+        mbCrc <= crc16Modbus(mbCrc, b);
+
+      if (mbIdleClrPend[0] || r.modbus_ctrl_en == 0) begin
+        mbIdle  <= False;
+        mbSeen  <= False;
+        mbTimer <= 0;
+        mbIdleClrPend[0] <= False;
+      end else if (isValid(mbRxByte.wget) || rxBusyPw) begin
+        mbSeen  <= True;
+        mbTimer <= 38 * (zeroExtend(r.div) + 1);
+      end else if (mbSeen && mbTimer != 0) begin
+        if (mbTimer == 1) begin
+          mbIdle <= True;
+          mbSeen <= False;
+        end
+        mbTimer <= mbTimer - 1;
+      end
+    endrule
+  end
+
+  // LIN Break 发送与检测
+  Reg#(Bit#(20)) linTxCnt = roReg(0);
+  Reg#(Bit#(20)) linRxCnt = roReg(0);
+  Reg#(Bool)     linRxBrk = roReg(False);
+  if (cfg.lin) begin
+    linTxCnt <- mkReg(0);
+    linRxCnt <- mkReg(0);
+    linRxBrk <- mkReg(False);
+    rule step_lin;
+      if (r.lin_ctrl_en == 0) begin
+        linTxCnt <= 0;
+        linRxCnt <= 0;
+        linRxBrk <= False;
+        linTxBrkPend[0]  <= False;
+        linBrkClrPend[0] <= False;
+      end else begin
+        if (linTxBrkPend[0] && linTxCnt == 0) begin
+          linTxCnt <= 13 * (zeroExtend(r.div) + 1);
+          linTxBrkPend[0] <= False;
+        end else if (linTxCnt != 0)
+          linTxCnt <= linTxCnt - 1;
+
+        if (linBrkClrPend[0]) begin
+          linRxBrk <= False;
+          linBrkClrPend[0] <= False;
+        end else if (rxLine == 0 && linRxCnt >= 11 * (zeroExtend(r.div) + 1))
+          linRxBrk <= True;
+        if (rxLine == 0) begin
+          Bit#(20) thr = 11 * (zeroExtend(r.div) + 1);
+          if (linRxCnt < thr) linRxCnt <= linRxCnt + 1;
+        end else begin
+          linRxCnt <= 0;
+        end
+      end
+    endrule
+  end
 
   Bit#(1) parEn  = cfg.parity   ? r.txctrl_pariten : 0;
   Bit#(1) parSel = cfg.parity   ? r.txctrl_paritysel : 0;
@@ -122,6 +255,7 @@ module mkUart#(UartCfg cfg)(UartIfc#(aw, dw, fifoDepth))
   endrule
 
   rule rxSample (r.rxctrl_rxen == 1);
+    if (rxBit != 0) rxBusyPw.send;
     rxSync <= rxLine;
     if (rxBit == 0) begin
       // 起始位下降沿：半个位时间之后落在位中央
@@ -146,7 +280,11 @@ module mkUart#(UartCfg cfg)(UartIfc#(aw, dw, fifoDepth))
       else if (rxBit == last) begin
         Bit#(1) want = (parSel == 1) ? ~(^rxSh) : (^rxSh);
         if (cfg.parity && parEn == 1 && rxPar != want) rxErr <= 1;
-        else if (rxq.notFull) begin rxq.enq(rxSh); rxIn <= rxIn + 1; end
+        else if (rxq.notFull) begin
+          rxq.enq(rxSh);
+          rxIn <= rxIn + 1;
+          if (cfg.modbus) mbRxByte.wset(rxSh);
+        end
         rxBit <= 0;
       end else
         rxBit <= rxBit + 1;
@@ -161,9 +299,26 @@ module mkUart#(UartCfg cfg)(UartIfc#(aw, dw, fifoDepth))
     r.rxdata_empty_in(rxq.notEmpty ? 0 : 1);
     // SiFive 的水线语义：发送队列**少于**门限才叫，接收队列**多于**门限才叫。
     // 原来只看队列空不空，两个门限寄存器写得进去却什么也不改变。
-    r.ip_txwm_in(txLevel < zeroExtend(r.txctrl_txcnt) ? 1 : 0);
-    r.ip_rxwm_in(rxLevel > zeroExtend(r.rxctrl_rxcnt) ? 1 : 0);
+    r.ip_txwm_in((txLevel < zeroExtend(r.txctrl_txcnt) || swIrq[0] == 1) ? 1 : 0);
+    r.ip_rxwm_in((rxLevel > zeroExtend(r.rxctrl_rxcnt) || swIrq[1] == 1) ? 1 : 0);
     if (cfg.parity) r.rxdata_parerr_in(rxErr);
+    if (cfg.modbus) begin
+      r.modbus_ctrl_idle_in(pack(mbIdle));
+      r.modbus_crc_in(mbCrc);
+    end
+    if (cfg.lin) r.lin_ctrl_rx_brk_in(pack(linRxBrk));
+  endrule
+
+  Bit#(8) d8 = fromInteger(valueOf(fifoDepth));
+  Bit#(32) capBits = {
+    d8, 18'h0,
+    pack(cfg.dmaReq), pack(cfg.lin), pack(cfg.modbus),
+    pack(cfg.rs485), pack(cfg.flowctrl), pack(cfg.parity)
+  };
+  rule drive_id;
+    r.arch_id_in(32'h0600_0004);
+    r.cap_in(capBits);
+    r.version_in(32'h0001_0000);
   endrule
 
   // swacc：软件读过 rxdata 就弹一个。这一条同拍成立，因为 deq 是动作不是取值。
@@ -172,22 +327,52 @@ module mkUart#(UartCfg cfg)(UartIfc#(aw, dw, fifoDepth))
     rxOut <= rxOut + 1;
   endrule
 
-  interface regs = r.regs;
+  interface RegIf regs;
+    method ActionValue#(RegRsp#(dw)) access(RegReq#(aw, dw) req);
+      if (req.write && req.wstrb[0] == 1) begin
+        Bit#(8) a = truncate(req.addr);
+        if (cfg.modbus && a == 8'h24) begin
+          if (req.wdata[1] == 1) mbCrcInitW <= True;
+          if (req.wdata[2] == 1) mbIdleClrW <= True;
+        end
+        if (cfg.lin && a == 8'h2C) begin
+          if (req.wdata[1] == 1) linTxBrkW  <= True;
+          if (req.wdata[2] == 1) linBrkClrW <= True;
+        end
+        if (a == 8'h30) irqSetW <= req.wdata[1:0];
+        if (a == 8'h34) irqClrW <= req.wdata[1:0];
+      end
+      let rsp <- r.regs.access(req);
+      return rsp;
+    endmethod
+  endinterface
   interface UartPins pins;
     // 手册 18.6：txen 清掉时发送被抑制，**txd 驱成高**。只停住移位是不够的
     // ——线上会停在半个字节的那一位上，对端看到的是假电平。
     method Bit#(1) txd =
-      (r.txctrl_txen == 0 || txBit == 0) ? 1 : txSh[0];
+      (cfg.lin && linTxCnt != 0) ? 0
+      : ((r.txctrl_txen == 0 || txBit == 0) ? 1 : txSh[0]);
     method Action rxd(Bit#(1) v); rxLine <= v; endmethod
     method Action cts(Bit#(1) v); ctsLine <= v; endmethod
     // 低有效：队列还收得下就拉低，请对端继续发
     method Bit#(1) rts = (cfg.flowctrl && rxq.notFull) ? 0 : 1;
   endinterface
+  interface UartRs485Pins rs485;
+    method Bit#(1) de;
+      Bool active = cfg.rs485 && r.rs485_ctrl_en == 1
+                 && (txBit != 0 || txq.notEmpty || rs485Trail != 0);
+      return pack(active) ^ (cfg.rs485 ? r.rs485_ctrl_pol : 0);
+    endmethod
+  endinterface
+  interface UartDmaPins dma;
+    method Bit#(1) tx_req = pack(cfg.dmaReq && txLevel < zeroExtend(r.txctrl_txcnt));
+    method Bit#(1) rx_req = pack(cfg.dmaReq && rxLevel > zeroExtend(r.rxctrl_rxcnt));
+  endinterface
   // volatile 字段是单向的：硬件驱动、软件只读，硬件不该读回自己驱动的值。
   // 中断直接从 FIFO 状态算，与喂给 ip 寄存器的是同一个表达式。
   method Bool irq =
-    ((r.ie_txwm == 1) && txLevel < zeroExtend(r.txctrl_txcnt))
-    || ((r.ie_rxwm == 1) && rxLevel > zeroExtend(r.rxctrl_rxcnt));
+    ((r.ie_txwm == 1) && (txLevel < zeroExtend(r.txctrl_txcnt) || swIrq[0] == 1))
+    || ((r.ie_rxwm == 1) && (rxLevel > zeroExtend(r.rxctrl_rxcnt) || swIrq[1] == 1));
 endmodule
 
 endpackage

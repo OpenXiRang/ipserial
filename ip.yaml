@@ -1,13 +1,12 @@
 name: uart
 version: 0.1.0
-spec: '0.1'
+spec: '0.3'
 kind: ip
 lang: bsv
 identity:
   slug: uart-tapeout-bsv
   display_name: UART with configurable FIFOs
-  summary: UART with programmable baud, configurable FIFO depth and watermark 
-    interrupts.
+  summary: UART with programmable baud, configurable FIFO depth, RS-485, Modbus-RTU, LIN and DMA support.
   category: peripheral
   subcategories:
   - uart
@@ -35,127 +34,40 @@ features:
   parity:
     type: bool
     default: false
-    area:
-      points:
-        '1': 23.52
-        '2': 117.04
-        '4': 214.48
-        '8': 185.08
-      per: fifoDepth
   flowctrl:
     type: bool
     default: false
-    area:
-      points:
-        '1': -38.92
-        '2': -21.56
-        '4': 56.0
-        '8': 34.44
-      per: fifoDepth
-area:
-  base:
-    points:
-      '1': 1891.68
-      '2': 2025.24
-      '4': 2566.76
-      '8': 3530.24
-    per: fifoDepth
-  margin: 0.047
-  model: points-additive
-  error:
-    bound: 0.084
-    sign: over
-    note: parameter curves stored as measured points, features added on top, 
-      then lifted by 0.047 so that no untested combination predicts under; the 
-      worst came in 4.20 percent under before the lift
-  measured:
-  - at:
-      fifoDepth: 1
-      parity: false
-      flowctrl: false
-    um2: 1891.68
-  - at:
-      fifoDepth: 2
-      parity: false
-      flowctrl: false
-    um2: 2025.24
-  - at:
-      fifoDepth: 4
-      parity: false
-      flowctrl: false
-    um2: 2566.76
-  - at:
-      fifoDepth: 8
-      parity: false
-      flowctrl: false
-    um2: 3530.24
-  - at:
-      fifoDepth: 1
-      parity: false
-      flowctrl: true
-    um2: 1852.76
-  - at:
-      fifoDepth: 2
-      parity: false
-      flowctrl: true
-    um2: 2003.68
-  - at:
-      fifoDepth: 4
-      parity: false
-      flowctrl: true
-    um2: 2622.76
-  - at:
-      fifoDepth: 8
-      parity: false
-      flowctrl: true
-    um2: 3564.68
-  - at:
-      fifoDepth: 1
-      parity: true
-      flowctrl: false
-    um2: 1915.2
-  - at:
-      fifoDepth: 2
-      parity: true
-      flowctrl: false
-    um2: 2142.28
-  - at:
-      fifoDepth: 4
-      parity: true
-      flowctrl: false
-    um2: 2781.24
-  - at:
-      fifoDepth: 8
-      parity: true
-      flowctrl: false
-    um2: 3715.32
-  - at:
-      fifoDepth: 1
-      parity: true
-      flowctrl: true
-    um2: 2021.32
-  - at:
-      fifoDepth: 2
-      parity: true
-      flowctrl: true
-    um2: 2202.48
-  - at:
-      fifoDepth: 4
-      parity: true
-      flowctrl: true
-    um2: 2738.12
-  - at:
-      fifoDepth: 8
-      parity: true
-      flowctrl: true
-    um2: 3641.68
-  corner:
-    tool: ecc
-    pdk: ics55
-    freq_mhz: 100
-    measured: '2026-09-11'
-    toolchain: bsc 2026.01 · yosys 0.68+195 · ecc 0.1.0a11
-    gen_digest: sha256:825dc9efcf232512
+  rs485:
+    type: bool
+    default: false
+  modbus:
+    type: bool
+    default: false
+  lin:
+    type: bool
+    default: false
+  dmaReq:
+    type: bool
+    default: false
+test:
+  unused:
+  - irq_set_txwm
+  - irq_set_rxwm
+  - irq_clr_txwm
+  - irq_clr_rxwm
+  - modbus_ctrl_crc_init
+  - modbus_ctrl_idle_clr
+  - lin_ctrl_tx_brk
+  - lin_ctrl_brk_clr
+  - rs485_ctrl_lead
+  extra:
+  - fifoDepth: 8
+    parity: true
+    flowctrl: true
+    rs485: true
+    modbus: true
+    lin: true
+    dmaReq: true
 emit:
 - kind: bsv
   package: Uart
@@ -166,6 +78,14 @@ emit:
   pins:
   - name: pins
     type: UartPins
+  - name: rs485
+    type: UartRs485Pins
+    when:
+      rs485: true
+  - name: dma
+    type: UartDmaPins
+    when:
+      dmaReq: true
 - kind: verilog-flat
   bus: apb4
 deps:

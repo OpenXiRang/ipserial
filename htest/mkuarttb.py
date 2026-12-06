@@ -21,6 +21,10 @@ k = cfg.get("knobs", {})
 depth = int(k.get("fifoDepth", 8))
 parity = bool(k.get("parity", False))
 flowctrl = bool(k.get("flowctrl", False))
+rs485 = bool(k.get("rs485", False))
+modbus = bool(k.get("modbus", False))
+lin = bool(k.get("lin", False))
+dma_req = bool(k.get("dmaReq", False))
 
 BYTES = [0x41, 0x00, 0xFF, 0x5A]
 DIV = 3           # 分频取小，仿真快；协议逻辑与分频大小无关
@@ -62,14 +66,23 @@ Bit#(8) rDIV    = 8'h18;
 
 typedef enum {{ Init, SendLow, Quiet, SendRest, WaitWm, Drain,
                Glitch, CheckGlitch,
-               TxenA, TxenB, TxenOff, TxenC, Done }}
+               TxenA, TxenB, TxenOff, TxenC,
+               IdArch, IdCap, IdVer,
+               IrqSet, IrqSetChk, IrqClr, IrqClrChk,
+               ProtoSetup, ProtoSend, ProtoDrain, ProtoWaitIdle, ProtoChk,
+               LinSend, LinWait, LinClr,
+               Done }}
   Phase deriving (Bits, Eq);
 
 (* synthesize *)
 module mkUart{label}Tb(Empty);
   UartIfc#(8, 32, {depth}) u <- mkUart(
       UartCfg {{ parity: {"True" if parity else "False"},
-                 flowctrl: {"True" if flowctrl else "False"} }});
+                 flowctrl: {"True" if flowctrl else "False"},
+                 rs485: {"True" if rs485 else "False"},
+                 modbus: {"True" if modbus else "False"},
+                 lin: {"True" if lin else "False"},
+                 dmaReq: {"True" if dma_req else "False"} }});
 
   Reg#(Phase)    ph   <- mkReg(Init);
   Reg#(Bit#(16)) s    <- mkReg(0);
@@ -82,11 +95,16 @@ module mkUart{label}Tb(Empty);
   Reg#(Bit#(1))  glitch <- mkReg(1);
   Reg#(Bool)     hijack <- mkReg(False);
 
+  Reg#(Bool)     sawDeHi <- mkReg(False);
+  Reg#(Bit#(8))  mbIdx   <- mkReg(0);
+  Reg#(Bit#(8))  mbRx    <- mkReg(0);
+
   // 自环：发出去的就是收到的
   rule loop;
     line <= u.pins.txd;
     u.pins.rxd(hijack ? glitch : line);
     u.pins.cts(0);
+    if (u.rs485.de == 1) sawDeHi <= True;
   endrule
 
   rule timeout;
@@ -237,9 +255,176 @@ module mkUart{label}Tb(Empty);
     if (s >= 4 && line != 1) begin     // 给两拍让清零落到线上
       $display("FAIL txen is clear but txd stayed low");
       bad <= True;
-      ph  <= Done;
-    end else if (s == 20) ph <= Done;
+      ph  <= IdArch;
+    end else if (s == 20) ph <= IdArch;
     else s <= s + 1;
+  endrule
+
+  rule idArch (ph == IdArch);
+    let x <- u.regs.access(RegReq {{ addr: 8'hF4, write: False, wdata: 0, wstrb: 4'hF }});
+    if (x.rdata != 32'h0600_0004) begin
+      $display("FAIL arch_id=%08h, want 06000004", x.rdata);
+      bad <= True;
+    end
+    ph <= IdCap;
+  endrule
+
+  rule idCap (ph == IdCap);
+    let x <- u.regs.access(RegReq {{ addr: 8'hF8, write: False, wdata: 0, wstrb: 4'hF }});
+    Bit#(8) d8 = fromInteger({depth});
+    Bit#(32) wantCap = {{ d8, 18'h0,
+      1'b{"1" if dma_req else "0"}, 1'b{"1" if lin else "0"}, 1'b{"1" if modbus else "0"},
+      1'b{"1" if rs485 else "0"}, 1'b{"1" if flowctrl else "0"}, 1'b{"1" if parity else "0"} }};
+    if (x.rdata != wantCap) begin
+      $display("FAIL cap=%08h, want %08h", x.rdata, wantCap);
+      bad <= True;
+    end
+    ph <= IdVer;
+  endrule
+
+  rule idVer (ph == IdVer);
+    let x <- u.regs.access(RegReq {{ addr: 8'hFC, write: False, wdata: 0, wstrb: 4'hF }});
+    if (x.rdata != 32'h0001_0000) begin
+      $display("FAIL version=%08h, want 00010000", x.rdata);
+      bad <= True;
+    end
+    ph <= IrqSet;
+  endrule
+
+  rule irqSet (ph == IrqSet);
+    wr(8'h30, 32'h2);
+    ph <= IrqSetChk;
+  endrule
+
+  rule irqSetChk (ph == IrqSetChk);
+    if (!u.irq) begin
+      $display("FAIL irq_set did not assert irq");
+      bad <= True;
+    end
+    ph <= IrqClr;
+  endrule
+
+  rule irqClr (ph == IrqClr);
+    wr(8'h34, 32'h2);
+    ph <= IrqClrChk;
+  endrule
+
+  rule irqClrChk (ph == IrqClrChk);
+    if (u.irq) begin
+      $display("FAIL irq_clr did not deassert irq");
+      bad <= True;
+    end
+    ph <= {"ProtoSetup" if (rs485 and modbus and lin and dma_req) else "Done"};
+    s  <= 0;
+  endrule
+
+  function Bit#(8) mbChar(Bit#(8) i) = 8'h31 + i; // '1'..'9'
+
+  rule protoSetup (ph == ProtoSetup);
+    case (s)
+      0: wr(rDIV, 3);
+      1: wr(rTXCTRL, 32'h1 | (32'h1 << 16)); // txen=1, txcnt=1
+      2: wr(rRXCTRL, 32'h1);                 // rxen=1
+      3: wr(8'h20, 32'h0001_0001);           // rs485_ctrl: en=1, trail=1
+      100: begin
+        let _ <- u.regs.access(RegReq {{ addr: rRXDATA, write: False, wdata: 0, wstrb: 4'hF }});
+      end
+      101: wr(8'h24, 32'h0000_0007);         // modbus_ctrl: en=1, crc_init=1, idle_clr=1
+      102: wr(8'h2C, 32'h0000_0005);         // lin_ctrl: en=1, brk_clr=1
+      103: begin
+        if (u.dma.tx_req != 1) begin
+          $display("FAIL dma.tx_req not asserted when tx fifo empty");
+          bad <= True;
+        end
+        ph <= ProtoSend;
+        mbIdx <= 0;
+        mbRx  <= 0;
+      end
+      default: noAction;
+    endcase
+    if (s < 103) s <= s + 1; else s <= 0;
+  endrule
+
+  rule protoSend (ph == ProtoSend);
+    if (mbIdx < 5 || (mbIdx >= 5 && mbRx >= 5 && mbIdx < 9)) begin
+      wr(rTXDATA, zeroExtend(mbChar(mbIdx)));
+      mbIdx <= mbIdx + 1;
+    end else begin
+      ph <= ProtoDrain;
+    end
+  endrule
+
+  rule protoDrain (ph == ProtoDrain);
+    let x <- u.regs.access(RegReq {{ addr: rRXDATA, write: False, wdata: 0, wstrb: 4'hF }});
+    if (x.rdata[31] == 0) begin
+      let nxt = mbRx + 1;
+      mbRx <= nxt;
+      if (nxt == 5) ph <= ProtoSend;
+      else if (nxt == 9) begin
+        ph <= ProtoWaitIdle;
+        s  <= 0;
+      end
+    end
+  endrule
+
+  rule protoWaitIdle (ph == ProtoWaitIdle);
+    if (s > 300) begin
+      ph <= ProtoChk;
+      s  <= 0;
+    end else s <= s + 1;
+  endrule
+
+  rule protoChk (ph == ProtoChk);
+    case (s)
+      0: begin
+        let x <- u.regs.access(RegReq {{ addr: 8'h24, write: False, wdata: 0, wstrb: 4'hF }});
+        if (x.rdata[8] != 1) begin
+          $display("FAIL modbus 3.5T idle did not assert");
+          bad <= True;
+        end
+      end
+      1: begin
+        let x <- u.regs.access(RegReq {{ addr: 8'h28, write: False, wdata: 0, wstrb: 4'hF }});
+        Bool w1 = False;
+        if (x.rdata[15:0] != 16'h4B37) begin
+          $display("FAIL modbus crc=%04h, want 4B37", x.rdata[15:0]);
+          w1 = True;
+        end
+        if (!sawDeHi) begin
+          $display("FAIL rs485 de never asserted");
+          w1 = True;
+        end
+        if (u.rs485.de != 0) begin
+          $display("FAIL rs485 de remained high after idle");
+          w1 = True;
+        end
+        if (w1) bad <= True;
+      end
+      default: begin ph <= LinSend; s <= 0; end
+    endcase
+    if (s < 2) s <= s + 1;
+  endrule
+
+  rule linSend (ph == LinSend);
+    wr(8'h2C, 32'h3); // en=1, tx_brk=1
+    ph <= LinWait;
+    s  <= 0;
+  endrule
+
+  rule linWait (ph == LinWait);
+    if (s > 120) begin
+      let x <- u.regs.access(RegReq {{ addr: 8'h2C, write: False, wdata: 0, wstrb: 4'hF }});
+      if (x.rdata[8] != 1) begin
+        $display("FAIL lin rx_brk not detected");
+        bad <= True;
+      end
+      ph <= LinClr;
+    end else s <= s + 1;
+  endrule
+
+  rule linClr (ph == LinClr);
+    wr(8'h2C, 32'h5); // en=1, brk_clr=1
+    ph <= Done;
   endrule
 
   rule fin (ph == Done);

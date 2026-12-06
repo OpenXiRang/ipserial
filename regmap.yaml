@@ -60,3 +60,72 @@ regs:
     # 原来的 434 是按 50 MHz 算的，在 100 MHz 上会跑成 230 kbaud。
     fields:
       - { name: val, width: 16, sw: rw, hw: r, reset: 867 }
+
+  - name: rs485_ctrl
+    offset: 0x20
+    desc: RS-485 driver enable control
+    feature: rs485
+    fields:
+      - { name: en,    bits: "0:0",   sw: rw, hw: r, reset: 0 }
+      - { name: pol,   bits: "1:1",   sw: rw, hw: r, reset: 0 }
+      - { name: lead,  bits: "15:8",  sw: rw, hw: r, reset: 0 }
+      - { name: trail, bits: "23:16", sw: rw, hw: r, reset: 0 }
+
+  - name: modbus_ctrl
+    offset: 0x24
+    desc: Modbus-RTU CRC and 3.5T idle control
+    feature: modbus
+    fields:
+      - { name: en,       bits: "0:0", sw: rw, hw: r, reset: 0 }
+      - { name: crc_init, bits: "1:1", sw: w,  hw: r, reset: 0 }
+      - { name: idle_clr, bits: "2:2", sw: w,  hw: r, reset: 0 }
+      - { name: idle,     bits: "8:8", sw: r,  hw: w, volatile: true }
+
+  - name: modbus_crc
+    offset: 0x28
+    desc: Modbus-RTU hardware CRC-16 accumulator
+    feature: modbus
+    fields:
+      - { name: val, bits: "15:0", sw: r, hw: w, volatile: true }
+
+  - name: lin_ctrl
+    offset: 0x2C
+    desc: LIN break generation and detection
+    feature: lin
+    fields:
+      - { name: en,      bits: "0:0", sw: rw, hw: r, reset: 0 }
+      - { name: tx_brk,  bits: "1:1", sw: w,  hw: r, reset: 0 }
+      - { name: brk_clr, bits: "2:2", sw: w,  hw: r, reset: 0 }
+      - { name: rx_brk,  bits: "8:8", sw: r,  hw: w, volatile: true }
+
+  - name: irq_set
+    offset: 0x30
+    desc: software interrupt injection (write 1 to set)
+    fields:
+      - { name: txwm, bits: "0:0", sw: w, hw: r, reset: 0 }
+      - { name: rxwm, bits: "1:1", sw: w, hw: r, reset: 0 }
+
+  - name: irq_clr
+    offset: 0x34
+    desc: software interrupt clear (write 1 to clear)
+    fields:
+      - { name: txwm, bits: "0:0", sw: w, hw: r, reset: 0 }
+      - { name: rxwm, bits: "1:1", sw: w, hw: r, reset: 0 }
+
+  - name: arch_id
+    offset: 0xF4
+    desc: architecture identifier
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
+
+  - name: cap
+    offset: 0xF8
+    desc: hardware capability mask
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
+
+  - name: version
+    offset: 0xFC
+    desc: IP revision identifier
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
