@@ -1,0 +1,93 @@
+name: uart
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang: bsv
+identity:
+  slug: uart-tapeout-bsv
+  display_name: UART with configurable FIFOs
+  summary: UART with programmable baud, configurable FIFO depth, RS-485, Modbus-RTU, LIN and DMA support.
+  category: peripheral
+  subcategories:
+  - uart
+  ip_family: uart
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params:
+  fifoDepth:
+    type: int
+    default: 8
+    range:
+    - 1
+    - 64
+features:
+  parity:
+    type: bool
+    default: false
+  flowctrl:
+    type: bool
+    default: false
+  rs485:
+    type: bool
+    default: false
+  modbus:
+    type: bool
+    default: false
+  lin:
+    type: bool
+    default: false
+  dmaReq:
+    type: bool
+    default: false
+test:
+  unused:
+  - irq_set_txwm
+  - irq_set_rxwm
+  - irq_clr_txwm
+  - irq_clr_rxwm
+  - modbus_ctrl_crc_init
+  - modbus_ctrl_idle_clr
+  - lin_ctrl_tx_brk
+  - lin_ctrl_brk_clr
+  - rs485_ctrl_lead
+  extra:
+  - fifoDepth: 8
+    parity: true
+    flowctrl: true
+    rs485: true
+    modbus: true
+    lin: true
+    dmaReq: true
+emit:
+- kind: bsv
+  package: Uart
+  module: mkUart
+  config_type: UartCfg
+  interface: UartIfc
+  ctrl: regs
+  pins:
+  - name: pins
+    type: UartPins
+  - name: rs485
+    type: UartRs485Pins
+    when:
+      rs485: true
+  - name: dma
+    type: UartDmaPins
+    when:
+      dmaReq: true
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1

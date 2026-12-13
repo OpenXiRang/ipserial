@@ -1,0 +1,131 @@
+ip: uart
+contract: { aw: 8, dw: 32 }
+base: 0x10001000
+size: 0x100
+params: [fifoDepth]
+
+regs:
+  - name: txdata
+    offset: 0x00
+    desc: transmit data, write pushes
+    fields:
+      - { name: data, bits: "7:0",   sw: w, hw: r, swmod: true }
+      - { name: full, bits: "31:31", sw: r, hw: w, volatile: true }
+
+  - name: rxdata
+    offset: 0x04
+    desc: receive data, read pops
+    fields:
+      - { name: data,   bits: "7:0",   sw: r, hw: w, volatile: true, swacc: true }
+      - { name: parerr, bits: "30:30", sw: r, hw: w, volatile: true, feature: parity }
+      - { name: empty,  bits: "31:31", sw: r, hw: w, volatile: true }
+
+  - name: txctrl
+    offset: 0x08
+    desc: transmit control
+    fields:
+      - { name: txen,      bits: "0:0",   sw: rw, hw: r, reset: 0 }
+      - { name: nstop,     bits: "1:1",   sw: rw, hw: r, reset: 0 }
+      - { name: pariten,   bits: "2:2",   sw: rw, hw: r, reset: 0, feature: parity }
+      - { name: paritysel, bits: "3:3",   sw: rw, hw: r, reset: 0, feature: parity }
+      - { name: ctsen,     bits: "4:4",   sw: rw, hw: r, reset: 0, feature: flowctrl }
+      - { name: txcnt,     bits: "18:16", sw: rw, hw: r, reset: 0 }
+
+  - name: rxctrl
+    offset: 0x0C
+    desc: receive control
+    fields:
+      - { name: rxen,  bits: "0:0",   sw: rw, hw: r, reset: 0 }
+      - { name: rxcnt, bits: "18:16", sw: rw, hw: r, reset: 0 }
+
+  - name: ie
+    offset: 0x10
+    desc: interrupt enable
+    fields:
+      - { name: txwm, bits: "0:0", sw: rw, hw: r, reset: 0 }
+      - { name: rxwm, bits: "1:1", sw: rw, hw: r, reset: 0 }
+
+  - name: ip
+    offset: 0x14
+    desc: interrupt pending, combinational
+    fields:
+      - { name: txwm, bits: "0:0", sw: r, hw: w, volatile: true }
+      - { name: rxwm, bits: "1:1", sw: r, hw: w, volatile: true }
+
+  - name: div
+    offset: 0x18
+    desc: baud divisor
+    # 手册 18.9：复位值要「上电即 115200 波特」，而分频比比寄存器值大一。
+    # 我们的口径是 100 MHz：100e6/115200 = 868.06，取 868，故存 867。
+    # 原来的 434 是按 50 MHz 算的，在 100 MHz 上会跑成 230 kbaud。
+    fields:
+      - { name: val, width: 16, sw: rw, hw: r, reset: 867 }
+
+  - name: rs485_ctrl
+    offset: 0x20
+    desc: RS-485 driver enable control
+    feature: rs485
+    fields:
+      - { name: en,    bits: "0:0",   sw: rw, hw: r, reset: 0 }
+      - { name: pol,   bits: "1:1",   sw: rw, hw: r, reset: 0 }
+      - { name: lead,  bits: "15:8",  sw: rw, hw: r, reset: 0 }
+      - { name: trail, bits: "23:16", sw: rw, hw: r, reset: 0 }
+
+  - name: modbus_ctrl
+    offset: 0x24
+    desc: Modbus-RTU CRC and 3.5T idle control
+    feature: modbus
+    fields:
+      - { name: en,       bits: "0:0", sw: rw, hw: r, reset: 0 }
+      - { name: crc_init, bits: "1:1", sw: w,  hw: r, reset: 0 }
+      - { name: idle_clr, bits: "2:2", sw: w,  hw: r, reset: 0 }
+      - { name: idle,     bits: "8:8", sw: r,  hw: w, volatile: true }
+
+  - name: modbus_crc
+    offset: 0x28
+    desc: Modbus-RTU hardware CRC-16 accumulator
+    feature: modbus
+    fields:
+      - { name: val, bits: "15:0", sw: r, hw: w, volatile: true }
+
+  - name: lin_ctrl
+    offset: 0x2C
+    desc: LIN break generation and detection
+    feature: lin
+    fields:
+      - { name: en,      bits: "0:0", sw: rw, hw: r, reset: 0 }
+      - { name: tx_brk,  bits: "1:1", sw: w,  hw: r, reset: 0 }
+      - { name: brk_clr, bits: "2:2", sw: w,  hw: r, reset: 0 }
+      - { name: rx_brk,  bits: "8:8", sw: r,  hw: w, volatile: true }
+
+  - name: irq_set
+    offset: 0x30
+    desc: software interrupt injection (write 1 to set)
+    fields:
+      - { name: txwm, bits: "0:0", sw: w, hw: r, reset: 0 }
+      - { name: rxwm, bits: "1:1", sw: w, hw: r, reset: 0 }
+
+  - name: irq_clr
+    offset: 0x34
+    desc: software interrupt clear (write 1 to clear)
+    fields:
+      - { name: txwm, bits: "0:0", sw: w, hw: r, reset: 0 }
+      - { name: rxwm, bits: "1:1", sw: w, hw: r, reset: 0 }
+
+  - name: arch_id
+    offset: 0xF4
+    desc: architecture identifier
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
+
+  - name: cap
+    offset: 0xF8
+    desc: hardware capability mask
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
+
+  - name: version
+    offset: 0xFC
+    desc: IP revision identifier
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
