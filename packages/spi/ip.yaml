@@ -1,0 +1,106 @@
+name: spi
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang: bsv
+identity:
+  slug: spi-tapeout-bsv
+  display_name: SPI master
+  summary: SPI master, one to eight data lines, with internal loopback and DMA support.
+  category: peripheral
+  subcategories:
+  - spi
+  ip_family: spi
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params:
+  fifoDepth:
+    type: int
+    default: 8
+    range:
+    - 1
+    - 64
+  csWidth:
+    type: int
+    default: 1
+    range:
+    - 1
+    - 8
+  lines:
+    type: choice
+    values:
+    - 1
+    - 2
+    - 4
+    - 8
+    default: 1
+features:
+  loopback:
+    type: bool
+    default: false
+  dmaReq:
+    type: bool
+    default: false
+  xip:
+    type: bool
+    default: false
+test:
+  unused:
+  - fmt_proto
+  - irq_set_txwm
+  - irq_set_rxwm
+  - irq_clr_txwm
+  - irq_clr_rxwm
+  extra:
+  - fifoDepth: 8
+    csWidth: 2
+    lines: 4
+    loopback: true
+    dmaReq: true
+    xip: true
+  - fifoDepth: 8
+    csWidth: 1
+    lines: 1
+    loopback: true
+    dmaReq: false
+    xip: true
+emit:
+- kind: bsv
+  package: Spi
+  module: mkSpi
+  config_type: SpiCfg
+  interface: SpiIfc
+  ctrl: regs
+  pins:
+  - name: pins
+    type: SpiPins
+    targs:
+    - csWidth
+    - knob: lines
+      min: 2
+  - name: dma
+    type: SpiDmaPins
+    when:
+      dmaReq: true
+  - name: xip
+    type: RegTarget
+    targs:
+    - 24
+    - 32
+    when:
+      xip: true
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1
