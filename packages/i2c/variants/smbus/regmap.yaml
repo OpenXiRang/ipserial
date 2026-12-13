@@ -1,0 +1,63 @@
+ip: smbus
+contract: { aw: 8, dw: 32 }
+base: 0x00000500
+size: 0x100
+regs:
+  - name: hst_sts
+    offset: 0x00
+    desc: Host status (W1C, bit1 INTR, bit2 DEV_ERR, bit4 PEC_ERR)
+    fields: [{ name: val, bits: "7:0", sw: rw, hw: r, onwrite: woclr, hwset: true, reset: 0 }]
+  - name: hst_cnt
+    offset: 0x04
+    desc: Host control (bit0 INTREN, bits 4:2 SMB_CMD, bit6 START, bit7 PEC_EN)
+    fields:
+      - { name: intren, bits: "0:0", sw: rw, hw: r, reset: 0 }
+      - { name: prot, bits: "4:2", sw: rw, hw: r, reset: 0 }
+      - { name: start, bits: "6:6", sw: rw, hw: r, swmod: true, reset: 0 }
+      - { name: pec_en, bits: "7:7", sw: rw, hw: r, reset: 0 }
+  - name: hst_cmd
+    offset: 0x08
+    desc: SMBus command / offset byte
+    fields: [{ name: val, bits: "7:0", sw: rw, hw: r, reset: 0 }]
+  - name: xmit_slva
+    offset: 0x0C
+    desc: Target slave address ({addr7[7:1], rw_n[0]})
+    fields: [{ name: val, bits: "7:0", sw: rw, hw: r, reset: 0 }]
+  - name: hst_d0
+    offset: 0x10
+    desc: Write data byte 0
+    fields: [{ name: val, bits: "7:0", sw: rw, hw: r, reset: 0 }]
+  - name: hst_d1
+    offset: 0x14
+    desc: Write data byte 1
+    fields: [{ name: val, bits: "7:0", sw: rw, hw: r, reset: 0 }]
+  - name: hst_d0_rd
+    offset: 0x18
+    desc: Readback data byte 0
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: hst_d1_rd
+    offset: 0x1C
+    desc: Readback data byte 1
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: hst_pec
+    offset: 0x20
+    desc: Computed CRC-8 PEC byte
+    feature: pec
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: aux_ctl
+    offset: 0x24
+    desc: Auxiliary control (bit0 AAC append PEC)
+    feature: pec
+    fields: [{ name: aac, bits: "0:0", sw: rw, hw: r, reset: 0 }]
+  - name: arch_id
+    offset: 0xF4
+    desc: Architecture identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: cap
+    offset: 0xF8
+    desc: Hardware capability mask
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: version
+    offset: 0xFC
+    desc: IP version identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]

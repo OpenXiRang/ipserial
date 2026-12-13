@@ -1,0 +1,18 @@
+package SmbusPec(
+  crc8Step,
+  smbusPec3
+) where
+
+import qualified Vector
+import Gf2
+
+smbusCrc8Model :: CrcModel 8
+smbusCrc8Model = CrcModel { poly = 0x07; seed = 0x00; refin = False; refout = False; xorout = 0x00 }
+
+crc8Step :: Bit 8 -> Bit 8 -> Bit 8
+crc8Step crc dat = crcByte smbusCrc8Model crc dat
+
+smbusPec3 :: Bit 8 -> Bit 8 -> Bit 8 -> Bit 8
+smbusPec3 slva cmd b0 =
+  let bytes :: Vector.Vector 3 (Bit 8) = Vector.genWith (\ i -> if i == 0 then slva else if i == 1 then cmd else b0)
+  in crcOf smbusCrc8Model bytes

@@ -1,0 +1,50 @@
+name: smbus
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang:
+- bsv
+- bh
+identity:
+  slug: smbus-xirang-bsv
+  display_name: PIIX4/ICH9 SMBus Host Controller
+  summary: SMBus host controller with SPD EEPROM target, Byte/Word transactions, DEV_ERR NACK, and optional CRC-8 PEC.
+  category: connectivity
+  subcategories:
+  - smbus
+  - i2c
+  ip_family: smbus
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params: {}
+features:
+  pec:
+    type: bool
+    default: true
+    desc: Enable SMBus CRC-8 Packet Error Checking (HST_PEC & AUX_CTL)
+test:
+  extra:
+  - pec: true
+  - pec: false
+emit:
+- kind: bsv
+  package: Smbus
+  module: mkSmbus
+  config_type: SmbusCfg
+  interface: SmbusIfc
+  ctrl: regs
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1
