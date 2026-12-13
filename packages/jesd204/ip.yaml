@@ -1,0 +1,59 @@
+name: jesd204
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang:
+- bsv
+- bh
+identity:
+  slug: jesd204-xirang-bsv
+  display_name: JESD204B High-Speed Link Controller
+  summary: JESD204B CGS/ILA/DATA synchronization FSM and scrambler wrapped onto Avalon-MM.
+  category: interface
+  subcategories:
+  - serdes
+  - jesd204
+  ip_family: jesd204
+  integration_profile:
+  - avalon-mm-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params:
+  lanes:
+    type: int
+    default: 4
+    range: [1, 8]
+features:
+  scramble:
+    type: bool
+    default: true
+    desc: Enable JESD204B polynomial 1+x^14+x^15 scrambler
+test:
+  unused:
+  - cmd_wr
+  - cmd_wr_val
+  extra:
+  - lanes: 1
+    scramble: false
+  - lanes: 8
+    scramble: true
+emit:
+- kind: bsv
+  package: Jesd204
+  module: mkJesd204
+  config_type: Jesd204Cfg
+  interface: Jesd204Ifc
+  ctrl: regs
+- kind: verilog-flat
+  bus: avalon-mm
+deps:
+  hwcore: ^0.1
+  avalon: ^0.1

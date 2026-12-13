@@ -1,0 +1,41 @@
+ip: jesd204
+contract: { aw: 8, dw: 32 }
+base: 0x1004A000
+size: 0x100
+regs:
+  - name: ctrl
+    offset: 0x00
+    desc: Control ([0] enable, [1] irq_en)
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 1 }]
+  - name: tx_sample
+    offset: 0x04
+    desc: 16-bit lane sample / octet input
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
+  - name: rx_char
+    offset: 0x08
+    desc: Received 8B/10B control character ([7:0] char, [8] isk)
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
+  - name: cmd
+    offset: 0x0C
+    desc: Command (1=step_link, 2=encode_frame, 3=reset_link)
+    fields: [{ name: val, width: 32, sw: w, hw: na, swmod: true, wrdata: true, reset: 0 }]
+  - name: frame_out
+    offset: 0x10
+    desc: Encoded / scrambled 16-bit lane word
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: sts
+    offset: 0x14
+    desc: Status ([1:0] link_state 0=CGS 1=ILA 2=DATA, [2] sync_n_high, [3] scrambled)
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: arch_id
+    offset: 0xF4
+    desc: Architecture identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: cap
+    offset: 0xF8
+    desc: Hardware capability mask
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: version
+    offset: 0xFC
+    desc: IP version identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
