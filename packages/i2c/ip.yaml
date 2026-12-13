@@ -1,0 +1,76 @@
+name: i2c
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang: bsv
+identity:
+  slug: i2c-tapeout-bsv
+  display_name: I2C controller
+  summary: I2C master and slave with stretch timeout, 9-clock bus recovery and DMA support.
+  category: peripheral
+  subcategories:
+  - i2c
+  ip_family: i2c
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params:
+  fifoDepth:
+    type: int
+    default: 4
+    range:
+    - 1
+    - 32
+features:
+  slave:
+    type: bool
+    default: false
+  timeout:
+    type: bool
+    default: false
+  dmaReq:
+    type: bool
+    default: false
+test:
+  unused:
+  - cmd_ack_wr
+  - cmd_wr_wr
+  - cmd_rd_wr
+  - cmd_stop_wr
+  - irq_set_sw
+  - irq_clr_sw
+  - tout_cfg_recover
+  - tout_sts_clr
+  extra:
+  - fifoDepth: 4
+    slave: true
+    timeout: true
+    dmaReq: true
+emit:
+- kind: bsv
+  package: I2c
+  module: mkI2c
+  config_type: I2cCfg
+  interface: I2cIfc
+  ctrl: regs
+  pins:
+  - name: pins
+    type: I2cPins
+  - name: dma
+    type: I2cDmaPins
+    when:
+      dmaReq: true
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1

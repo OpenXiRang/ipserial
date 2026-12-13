@@ -1,0 +1,94 @@
+ip: i2c
+contract: { aw: 8, dw: 32 }
+base: 0x10006000
+size: 0x100
+params: [fifoDepth]
+regs:
+  - name: presc
+    offset: 0x00
+    desc: clock prescaler
+    fields: [ { name: val, width: 16, sw: rw, hw: r, reset: 0 } ]
+  - name: ctrl
+    offset: 0x04
+    desc: control
+    fields:
+      - { name: en,  bits: "7:7", sw: rw, hw: r, reset: 0 }
+      - { name: ien, bits: "6:6", sw: rw, hw: r, reset: 0 }
+  - name: txdata
+    offset: 0x08
+    desc: transmit, write pushes
+    fields:
+      - { name: data, bits: "7:0", sw: w, hw: r, swmod: true }
+  - name: rxdata
+    offset: 0x0C
+    desc: receive, read pops
+    fields:
+      - { name: data, bits: "7:0", sw: r, hw: w, volatile: true, swacc: true }
+  - name: cmd
+    offset: 0x10
+    desc: command, write triggers
+    fields:
+      # 第 0 位是中断应答：写 1 清掉状态里的 irqf。没有它，清中断的唯一办法
+      # 是再下一条命令——等于「想关中断就得再发一次总线事务」。
+      - { name: iack,  bits: "0:0", sw: w, hw: r }
+      - { name: ack,   bits: "3:3", sw: w, hw: r, swmod: true }
+      - { name: wr,    bits: "4:4", sw: w, hw: r, swmod: true }
+      - { name: rd,    bits: "5:5", sw: w, hw: r, swmod: true }
+      - { name: stop,  bits: "6:6", sw: w, hw: r, swmod: true }
+      - { name: start, bits: "7:7", sw: w, hw: r, swmod: true }
+  - name: status
+    offset: 0x14
+    desc: status, all from hardware
+    fields:
+      - { name: irqf,  bits: "0:0", sw: r, hw: w, volatile: true }
+      - { name: tip,   bits: "1:1", sw: r, hw: w, volatile: true }
+      # 3.1.8：仲裁输了。下一条起始命令清掉，与 OpenCores 的 AL 同位同义
+      - { name: al,    bits: "5:5", sw: r, hw: w, volatile: true }
+      - { name: busy,  bits: "6:6", sw: r, hw: w, volatile: true }
+      - { name: rxack, bits: "7:7", sw: r, hw: w, volatile: true }
+  - name: saddr
+    offset: 0x18
+    desc: slave address
+    feature: slave
+    # 只比七位：十位地址（规范 3.1.11）本版不支持，宽十位的字段是假象
+    fields: [ { name: val, bits: "6:0", sw: rw, hw: r, reset: 0 } ]
+  - name: irq_set
+    offset: 0x1C
+    desc: software interrupt injection (write 1 to set)
+    fields:
+      - { name: sw, bits: "0:0", sw: w, hw: r, reset: 0 }
+  - name: irq_clr
+    offset: 0x20
+    desc: software interrupt clear (write 1 to clear)
+    fields:
+      - { name: sw, bits: "0:0", sw: w, hw: r, reset: 0 }
+  - name: tout_cfg
+    offset: 0x24
+    desc: SCL stretch timeout and 9-clock bus recovery
+    feature: timeout
+    fields:
+      - { name: en,      bits: "0:0",   sw: rw, hw: r, reset: 0 }
+      - { name: recover, bits: "1:1",   sw: w,  hw: r, reset: 0 }
+      - { name: limit,   bits: "31:16", sw: rw, hw: r, reset: 1000 }
+  - name: tout_sts
+    offset: 0x28
+    desc: timeout status
+    feature: timeout
+    fields:
+      - { name: timed_out, bits: "0:0", sw: r, hw: w, volatile: true }
+      - { name: clr,       bits: "1:1", sw: w, hw: r, reset: 0 }
+  - name: arch_id
+    offset: 0xF4
+    desc: architecture identifier
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
+  - name: cap
+    offset: 0xF8
+    desc: hardware capability mask
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
+  - name: version
+    offset: 0xFC
+    desc: IP revision identifier
+    fields:
+      - { name: val, bits: "31:0", sw: r, hw: w, reset: 0 }
