@@ -1,14 +1,16 @@
 name: spacewire
 version: 0.1.0
-spec: '0.3'
+spec: '2.0'
 kind: ip
+layer: L4
 lang:
 - bsv
 - bh
 identity:
   slug: spacewire-xirang-bsv
   display_name: ECSS SpaceWire Link Controller
-  summary: SpaceWire link FSM with flow-control token credits (0..56), N-Char/EOP framing, and optional Time-Code channel.
+  summary: SpaceWire link FSM with flow-control token credits (0..56), N-Char/EOP
+    framing, and optional Time-Code channel.
   category: connectivity
   subcategories:
   - spacewire
@@ -30,7 +32,9 @@ params:
   fifoDepth:
     type: int
     default: 16
-    range: [8, 32]
+    range:
+    - 8
+    - 32
 features:
   timecode:
     type: bool
@@ -57,5 +61,6 @@ emit:
 - kind: verilog-flat
   bus: apb4
 deps:
-  hwcore: ^0.1
+  xrabi: ^0.1
+dev_deps:
   amba: ^0.1

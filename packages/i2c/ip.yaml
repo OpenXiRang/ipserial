@@ -1,12 +1,14 @@
 name: i2c
 version: 0.1.0
-spec: '0.3'
+spec: '2.0'
 kind: ip
+layer: L4
 lang: bsv
 identity:
-  slug: i2c-tapeout-bsv
+  slug: i2c-openxirang-bsv
   display_name: I2C controller
-  summary: I2C master and slave with stretch timeout, 9-clock bus recovery and DMA support.
+  summary: I2C master and slave with stretch timeout, 9-clock bus recovery and DMA
+    support.
   category: peripheral
   subcategories:
   - i2c
@@ -72,5 +74,6 @@ emit:
 - kind: verilog-flat
   bus: apb4
 deps:
-  hwcore: ^0.1
+  xrabi: ^0.1
+dev_deps:
   amba: ^0.1

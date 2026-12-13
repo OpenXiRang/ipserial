@@ -1,10 +1,11 @@
 name: spi
 version: 0.1.0
-spec: '0.3'
+spec: '2.0'
 kind: ip
+layer: L4
 lang: bsv
 identity:
-  slug: spi-tapeout-bsv
+  slug: spi-openxirang-bsv
   display_name: SPI master
   summary: SPI master, one to eight data lines, with internal loopback and DMA support.
   category: peripheral
@@ -102,5 +103,6 @@ emit:
 - kind: verilog-flat
   bus: apb4
 deps:
-  hwcore: ^0.1
+  xrabi: ^0.1
+dev_deps:
   amba: ^0.1

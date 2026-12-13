@@ -1,12 +1,14 @@
 name: uart
 version: 0.1.0
-spec: '0.3'
+spec: '2.0'
 kind: ip
+layer: L4
 lang: bsv
 identity:
-  slug: uart-tapeout-bsv
+  slug: uart-openxirang-bsv
   display_name: UART with configurable FIFOs
-  summary: UART with programmable baud, configurable FIFO depth, RS-485, Modbus-RTU, LIN and DMA support.
+  summary: UART with programmable baud, configurable FIFO depth, RS-485, Modbus-RTU,
+    LIN and DMA support.
   category: peripheral
   subcategories:
   - uart
@@ -89,5 +91,6 @@ emit:
 - kind: verilog-flat
   bus: apb4
 deps:
-  hwcore: ^0.1
+  xrabi: ^0.1
+dev_deps:
   amba: ^0.1

@@ -1,14 +1,16 @@
 name: onew
 version: 0.1.0
-spec: '0.3'
+spec: '2.0'
 kind: ip
+layer: L4
 lang:
 - bsv
 - bh
 identity:
-  slug: onew-tapeout-bsv
+  slug: onew-openxirang-bsv
   display_name: 1-Wire master
-  summary: 1-Wire master with reset, bit/byte operations, CRC-8, software IRQ injection and ID registers.
+  summary: 1-Wire master with reset, bit/byte operations, CRC-8, software IRQ injection
+    and ID registers.
   category: peripheral
   subcategories:
   - 1-wire
@@ -47,5 +49,7 @@ emit:
 - kind: verilog-flat
   bus: apb4
 deps:
-  hwcore: ^0.1
+  xrabi: ^0.1
+  xrmath: ^0.1
+dev_deps:
   amba: ^0.1

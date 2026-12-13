@@ -1,10 +1,11 @@
 name: ps2
 version: 0.1.0
-spec: '0.3'
+spec: '2.0'
 kind: ip
+layer: L4
 lang: bsv
 identity:
-  slug: ps2-tapeout-bsv
+  slug: ps2-openxirang-bsv
   display_name: PS/2 host
   summary: PS/2 host with RX/TX, software IRQ injection and ID registers.
   category: peripheral
@@ -45,5 +46,6 @@ emit:
 - kind: verilog-flat
   bus: apb4
 deps:
-  hwcore: ^0.1
+  xrabi: ^0.1
+dev_deps:
   amba: ^0.1

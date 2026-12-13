@@ -1,7 +1,8 @@
 name: jesd204
 version: 0.1.0
-spec: '0.3'
+spec: '2.0'
 kind: ip
+layer: L4
 lang:
 - bsv
 - bh
@@ -30,7 +31,9 @@ params:
   lanes:
     type: int
     default: 4
-    range: [1, 8]
+    range:
+    - 1
+    - 8
 features:
   scramble:
     type: bool
@@ -55,5 +58,6 @@ emit:
 - kind: verilog-flat
   bus: avalon-mm
 deps:
-  hwcore: ^0.1
+  xrabi: ^0.1
+dev_deps:
   avalon: ^0.1
