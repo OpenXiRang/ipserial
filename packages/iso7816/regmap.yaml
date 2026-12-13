@@ -1,0 +1,45 @@
+ip: iso7816
+contract: { aw: 8, dw: 32 }
+base: 0x10038000
+size: 0x100
+regs:
+  - name: ctrl
+    offset: 0x00
+    desc: Control ([0] enable, [1] loopback, [2] t1_lrc, [3] irq_en)
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 3 }]
+  - name: etu_div
+    offset: 0x04
+    desc: Programmable Fi/Di clock cycles per ETU
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 372 }]
+  - name: tx_byte
+    offset: 0x08
+    desc: Transmit byte with even parity bit
+    fields: [{ name: val, width: 32, sw: w, hw: na, swmod: true, wrdata: true, reset: 0 }]
+  - name: atr_cmd
+    offset: 0x0C
+    desc: Write 1 to issue cold reset and emit ATR 0x3B
+    fields: [{ name: val, width: 32, sw: w, hw: na, swmod: true, wrdata: true, reset: 0 }]
+  - name: rx_byte
+    offset: 0x10
+    desc: Received byte and parity bit ([8] parity, [9] valid)
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: lrc_val
+    offset: 0x14
+    desc: Accumulated T=1 XOR LRC checksum
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: sts
+    offset: 0x18
+    desc: Status ([0] atr_ready, [1] rx_valid, [2] par_ok, [15:8] rx_cnt)
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: arch_id
+    offset: 0xF4
+    desc: Architecture identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: cap
+    offset: 0xF8
+    desc: Hardware capability mask
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: version
+    offset: 0xFC
+    desc: IP version identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]

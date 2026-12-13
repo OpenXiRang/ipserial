@@ -1,0 +1,18 @@
+package IsoFrame(
+  isoDirectTs,
+  isoEvenPar,
+  isoParOk,
+  isoLrcStep
+) where
+
+isoDirectTs :: Bit 8
+isoDirectTs = 0x3B
+
+isoEvenPar :: Bit 8 -> Bit 1
+isoEvenPar b = reduceXor b
+
+isoParOk :: Bit 8 -> Bit 1 -> Bool
+isoParOk b ep = (isoEvenPar b ^ ep) == 0
+
+isoLrcStep :: Bit 8 -> Bit 8 -> Bit 8
+isoLrcStep lrc b = lrc ^ b

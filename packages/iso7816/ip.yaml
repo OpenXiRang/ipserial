@@ -1,0 +1,61 @@
+name: iso7816
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang:
+- bsv
+- bh
+identity:
+  slug: iso7816-xirang-bsv
+  display_name: ISO 7816-3 Smartcard Interface
+  summary: Smartcard UART controller with Fi/Di ETU baud generator, cold ATR, even parity check, and T=0/T=1 LRC framing.
+  category: serial
+  subcategories:
+  - iso7816
+  - smartcard
+  ip_family: iso7816
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params:
+  fifoDepth:
+    type: int
+    default: 16
+    range: [8, 32]
+features:
+  t1:
+    type: bool
+    default: true
+    desc: Enable T=1 block LRC checksum accumulation
+test:
+  unused:
+  - tx_byte_wr
+  - tx_byte_wr_val
+  - atr_cmd_wr
+  - atr_cmd_wr_val
+  extra:
+  - fifoDepth: 8
+    t1: false
+  - fifoDepth: 32
+    t1: true
+emit:
+- kind: bsv
+  package: Iso7816
+  module: mkIso7816
+  config_type: Iso7816Cfg
+  interface: Iso7816Ifc
+  ctrl: regs
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1
