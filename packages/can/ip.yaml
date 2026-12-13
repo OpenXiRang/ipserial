@@ -1,0 +1,60 @@
+name: can
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang:
+- bsv
+- bh
+identity:
+  slug: can-tapeout-bsv
+  display_name: CAN 2.0B controller
+  summary: Classical CAN 2.0B controller with standard and extended frames, automatic retransmission, fault confinement and optional acceptance filter.
+  category: peripheral
+  subcategories:
+  - can
+  ip_family: can
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params: {}
+features:
+  filter:
+    type: bool
+    default: true
+  fd:
+    type: bool
+    default: false
+    desc: CAN-FD support (64-byte DLC mapping, CRC-17/21, and data-phase bit timing)
+  fifoDepth:
+    type: choice
+    values: [1, 2, 4, 8]
+    default: 4
+    desc: RX frame FIFO depth
+test:
+  unused:
+  - irq_set_sw
+  - irq_clr_sw
+emit:
+- kind: bsv
+  package: Can
+  module: mkCan
+  config_type: CanCfg
+  interface: CanIfc
+  ctrl: regs
+  pins:
+  - name: pins
+    type: CanPins
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1
