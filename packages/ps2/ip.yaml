@@ -1,0 +1,49 @@
+name: ps2
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang: bsv
+identity:
+  slug: ps2-tapeout-bsv
+  display_name: PS/2 host
+  summary: PS/2 host with RX/TX, software IRQ injection and ID registers.
+  category: peripheral
+  subcategories:
+  - input
+  ip_family: ps2
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params: {}
+features:
+  tx:
+    type: bool
+    default: true
+test:
+  unused:
+  - irq_set_sw
+  - irq_clr_sw
+emit:
+- kind: bsv
+  package: Ps2
+  module: mkPs2
+  config_type: Ps2Cfg
+  interface: Ps2Ifc
+  ctrl: regs
+  pins:
+  - name: pins
+    type: Ps2Pins
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1
