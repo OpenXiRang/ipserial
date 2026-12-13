@@ -1,0 +1,51 @@
+name: onew
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang:
+- bsv
+- bh
+identity:
+  slug: onew-tapeout-bsv
+  display_name: 1-Wire master
+  summary: 1-Wire master with reset, bit/byte operations, CRC-8, software IRQ injection and ID registers.
+  category: peripheral
+  subcategories:
+  - 1-wire
+  ip_family: onew
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params: {}
+features:
+  crc:
+    type: bool
+    default: true
+test:
+  unused:
+  - irq_set_sw
+  - irq_clr_sw
+emit:
+- kind: bsv
+  package: Onew
+  module: mkOnew
+  config_type: OnewCfg
+  interface: OnewIfc
+  ctrl: regs
+  pins:
+  - name: pins
+    type: OnewPins
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1
