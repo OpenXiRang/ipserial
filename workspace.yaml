@@ -1,0 +1,14 @@
+xirang-workspace: 1
+members:
+  - packages/uart
+  - packages/i2c
+  - packages/spi
+  - packages/espi
+  - packages/onew
+  - packages/ps2
+  - packages/iso7816
+  - packages/can
+  - packages/spacewire
+  - packages/mil1553
+  - packages/jesd204
+  - packages/tsi
