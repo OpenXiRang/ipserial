@@ -1,0 +1,55 @@
+name: spis
+version: 0.1.0
+spec: '2.0'
+kind: ip
+lang: bsv
+identity:
+  slug: spis-openxirang-bsv
+  display_name: SPI slave bus bridge
+  summary: 'An SPI slave that masters the on-chip bus: an off-chip host reads and
+    writes any address over four pins.'
+  category: interface
+  subcategories:
+  - spi
+  - bridge
+  ip_family: spis
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: none
+    aw: 12
+    dw: 32
+params: {}
+features:
+  mode3:
+    type: bool
+    default: false
+  burst:
+    type: bool
+    default: true
+test:
+  deadread:
+  - rdy
+targets:
+  bsv:
+    driver: bsv
+emit:
+- kind: bsv
+  package: Spis
+  module: mkSpis
+  config_type: SpisCfg
+  interface: SpisIfc
+  pins:
+  - name: mgr
+    type: RegManager
+    targs:
+    - 32
+    - 32
+  - name: pins
+    type: SpisPins
+deps:
+  xrabi: ^0.1
+layer: L4
+dev_deps:
+  amba: ^0.1
