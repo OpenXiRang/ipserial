@@ -13,7 +13,7 @@ identity:
   - spi
   - bridge
   ip_family: spis
-  maturity: simulated
+  maturity: formal
 contract:
   version: 1
   ctrl:

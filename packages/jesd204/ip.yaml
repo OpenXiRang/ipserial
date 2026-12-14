@@ -17,7 +17,7 @@ identity:
   ip_family: jesd204
   integration_profile:
   - avalon-mm-slave
-  maturity: simulated
+  maturity: formal
 contract:
   version: 1
   ctrl:
