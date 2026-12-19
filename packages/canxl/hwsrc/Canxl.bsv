@@ -29,4 +29,33 @@ module mkCanxl(CanxlIfc);
   method Bit#(9)  tec      = tecR;
   method CanErrSt errState = stR;
 endmodule
+import RegIf::*;
+
+typedef struct { Bit#(0) none; } CanxlCfg;
+
+interface CanxlNodeIfc#(numeric type aw, numeric type dw);
+  interface RegIf#(aw, dw) regs;
+endinterface
+
+module mkCanxlNode#(CanxlCfg cfg)(CanxlNodeIfc#(aw, dw))
+    provisos (Add#(a__, 8, aw), Add#(b__, 32, dw));
+  CanxlIfc core <- mkCanxl;
+  interface RegIf regs;
+    method ActionValue#(RegRsp#(dw)) access(RegReq#(aw, dw) r);
+      Bit#(8) off = truncate(r.addr);
+      Bit#(32) wd = truncate(r.wdata);
+      Bit#(32) rd = 0;
+      Bool err = False;
+      if (r.write) begin
+        if (off == 8'h00) core.onFrameErr(wd[0] == 1, wd[1] == 1);
+        else err = True;
+      end else begin
+        if (off == 8'h00) rd = {21'd0, pack(core.errState), core.tec};
+        else err = True;
+      end
+      return RegRsp { rdata: zeroExtend(rd), err: err };
+    endmethod
+  endinterface
+endmodule
 endpackage
+

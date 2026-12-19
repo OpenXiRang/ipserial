@@ -8,8 +8,8 @@ lang:
 identity:
   slug: canxl-openxirang-bsv
   display_name: Automotive CAN-XL & SENT Controller
-  summary: ISO 11898-1:2024 CAN-XL controller (2048B payload, cascaded 13-bit PCRC
-    + 32-bit FCRC, dual bitrate) with SENT nibble decoder.
+  summary: ISO 11898-1:2024 CAN-XL controller (2048B payload, cascaded 13-bit PCRC + 32-bit FCRC, dual
+    bitrate) with SENT nibble decoder.
   category: serial
   ip_family: canxl
   maturity: formal
@@ -30,3 +30,10 @@ sched:
       req_to_rsp: true
       rdy_to_req: false
       rsp_to_req: false
+emit:
+- kind: bsv
+  package: Canxl
+  module: mkCanxlNode
+  config_type: CanxlCfg
+  interface: CanxlNodeIfc
+  ctrl: regs
