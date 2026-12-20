@@ -1,0 +1,41 @@
+/// Deterministic credit-controlled TSI/SAI beat framer with CRC-16 integrity check.
+pub module TsiFrame #(
+    param BEAT_W: u32 = 32,
+    param CREDITS: u32 = 8,
+) (
+    clk:        input  clock,
+    rst_n:      input  reset_async_low,
+    tx_valid:   input  logic,
+    tx_data:    input  logic<BEAT_W>,
+    tx_ready:   output logic,
+    tx_crc:     output logic<16>,
+    rx_credit:  input  logic,
+    rx_valid:   input  logic,
+    rx_data:    input  logic<BEAT_W>,
+    rx_crc_in:  input  logic<16>,
+    rx_crc_err: output logic,
+    credits_o:  output logic<8>,
+) {
+    var cred: logic<8>;
+    let dec: logic = tx_valid && (cred != 8'd0);
+    let inc: logic = rx_credit && (cred <: CREDITS[7:0]);
+    let tx_crc_calc: logic<16> = tx_data[15:0] ^ tx_data[31:16] ^ 16'hA001;
+    let rx_crc_calc: logic<16> = rx_data[15:0] ^ rx_data[31:16] ^ 16'hA001;
+
+    always_ff (clk, rst_n) {
+        if_reset {
+            cred = CREDITS[7:0];
+        } else {
+            if dec && !inc {
+                cred = cred - 8'd1;
+            } else if inc && !dec {
+                cred = cred + 8'd1;
+            }
+        }
+    }
+
+    assign tx_ready   = cred != 8'd0;
+    assign tx_crc     = tx_crc_calc;
+    assign rx_crc_err = rx_valid && (rx_crc_calc != rx_crc_in);
+    assign credits_o  = cred;
+}

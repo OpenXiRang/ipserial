@@ -1,0 +1,342 @@
+package __std_hamming_247_9_pkg;
+    // data width = 247 check width = 9
+    // row[8]: 1111101110111011111011011110111101110101011010101101100101101100110110101001101011010101010101101011001101011001101011001101011001101010110101011001101010110101010100101001000100100101000101001000100100101001001001001001001000101000101000101000100 | 100000000
+    // row[7]: 1111011101110111110111101101111011110011100111010011011010011011010101010110011010101011010101011010101011010110011010110101010101011010101101010110011010101101010010100100100100011000101000100100011000100100100100100100100100100100100100100100100 | 010000000
+    // row[6]: 1110111011111101101110111110111011101100110101101100110101100110101011010101100110101010101110100110110010110101100110101011010110010110101011010101100110101011010100010010010010100100010100010010100100010010100010010010100100010100010100010100100 | 001000000
+    // row[5]: 1101110111101111011111011101110111101110011010011011001101011001101100101101010101101100101011011001101100101101011001101010110101100101101010110101011001101010110001001001001010010001010001001100100010010000110100100100010010010010010010100010010 | 000100000
+    // row[4]: 1011111101111010111110111011110111011011001110100110110010110110011010101011001101010110110101010110011011001011010110011010101101011001011010101101010110101010101100001100100001010010100010010001010001001001001010010000101001010010100010010010010 | 000010000
+    // row[3]: 1101111110110111101101110111101111011101101001101001101011001101010101101010111010011011001100110101100110110010110101100110101011010110100110101011010101011010101010010001010001100010001010000110010010001100010001001001000110100001010001010001010 | 000001000
+    // row[2]: 1111011011011111011011111011101110111010110101010101010111010101011010110010110011101001110010101011011001101101001101010101011010110101011001101010110101010110101001000110010010000101001010100001001001100001000101010010010010000101001001001010001 | 000000100
+    // row[1]: 1110101111101110110111110111011110111101010101010110101010110010101101011100110100110101011011001100110110011010110011011001100110101101010110011010101101010101101010010000101100001010000101010001001010010010001000101010010001001001000110001001001 | 000000010
+    // row[0]: 1011110111011101111101101111011101111010101010111010011100101011100011010111001101010110101010110101010101100110101100110110101010101011010101100110101011010101011001100010001001001000110000101010000101000110010010000101001001001010001001000101001 | 000000001
+
+    localparam int unsigned DATA_WIDTH  = 247;
+    localparam int unsigned CHECK_WIDTH = 9;
+    localparam int unsigned CODE_WIDTH  = DATA_WIDTH + CHECK_WIDTH;
+
+    // Coefficient matrix for check-bit generation.
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_0 = 247'h5eeefb7bbd55d395c6b9ab55aab359b555ab356ab311246150a32429251229; // check[0] (127 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_1 = 247'h75f76fbbdeaab5595ae69ab666cd66ccd6acd5aad485850a89491152248c49; // check[1] (127 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_2 = 247'h7b6fb7dddd6aaaeab59674e55b369aab5ab356ab5232429509308a92429251; // check[2] (127 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_3 = 247'h6fdbdbbdeed34d66ab574d99acd96b356b4d5aad548a311432462248d0a28a; // check[3] (127 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_4 = 247'h5fbd7ddeed9d365b3559ab6ab365acd5acb56ad5586429448a249485294492; // check[4] (127 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_5 = 247'h6ef7beeef734d9acd96ab656cd96b356b2d5ab35624948a264486922492512; // check[5] (127 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_6 = 247'h777eddf7766b66b356acd55d365acd5acb56acd5a8925228948944948a28a4; // check[6] (127 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_7 = 247'h7bbbef6f79ce9b4daab355aad56b35aaad5ab356a5248c5123124924924924; // check[7] (127 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_8 = 247'h7dddf6f7bab56cb66d4d6aab59acd66b356acd5aa948928a44949249145144; // check[8] (127 ones)
+
+    // Syndrome produced by a single-bit error at each code bit.
+    localparam bit [CHECK_WIDTH-1:0] ERROR_SYNDROME [CODE_WIDTH] = '{
+        9'h001, // check[0]
+        9'h002, // check[1]
+        9'h004, // check[2]
+        9'h008, // check[3]
+        9'h010, // check[4]
+        9'h020, // check[5]
+        9'h040, // check[6]
+        9'h080, // check[7]
+        9'h100, // check[8]
+        9'h007, // data[0]
+        9'h038, // data[1]
+        9'h1c0, // data[2]
+        9'h00b, // data[3]
+        9'h034, // data[4]
+        9'h0c1, // data[5]
+        9'h106, // data[6]
+        9'h058, // data[7]
+        9'h1a0, // data[8]
+        9'h00d, // data[9]
+        9'h032, // data[10]
+        9'h0c2, // data[11]
+        9'h105, // data[12]
+        9'h068, // data[13]
+        9'h190, // data[14]
+        9'h00e, // data[15]
+        9'h031, // data[16]
+        9'h0c4, // data[17]
+        9'h103, // data[18]
+        9'h070, // data[19]
+        9'h188, // data[20]
+        9'h013, // data[21]
+        9'h02c, // data[22]
+        9'h0c8, // data[23]
+        9'h111, // data[24]
+        9'h026, // data[25]
+        9'h0d0, // data[26]
+        9'h109, // data[27]
+        9'h046, // data[28]
+        9'h0a1, // data[29]
+        9'h10a, // data[30]
+        9'h054, // data[31]
+        9'h0a2, // data[32]
+        9'h10c, // data[33]
+        9'h051, // data[34]
+        9'h0a4, // data[35]
+        9'h112, // data[36]
+        9'h029, // data[37]
+        9'h0e0, // data[38]
+        9'h114, // data[39]
+        9'h043, // data[40]
+        9'h089, // data[41]
+        9'h118, // data[42]
+        9'h062, // data[43]
+        9'h184, // data[44]
+        9'h015, // data[45]
+        9'h02a, // data[46]
+        9'h141, // data[47]
+        9'h086, // data[48]
+        9'h098, // data[49]
+        9'h160, // data[50]
+        9'h016, // data[51]
+        9'h049, // data[52]
+        9'h0a8, // data[53]
+        9'h121, // data[54]
+        9'h052, // data[55]
+        9'h085, // data[56]
+        9'h122, // data[57]
+        9'h01c, // data[58]
+        9'h142, // data[59]
+        9'h08c, // data[60]
+        9'h061, // data[61]
+        9'h091, // data[62]
+        9'h124, // data[63]
+        9'h01a, // data[64]
+        9'h144, // data[65]
+        9'h083, // data[66]
+        9'h0b0, // data[67]
+        9'h148, // data[68]
+        9'h019, // data[69]
+        9'h064, // data[70]
+        9'h182, // data[71]
+        9'h023, // data[72]
+        9'h04c, // data[73]
+        9'h092, // data[74]
+        9'h128, // data[75]
+        9'h045, // data[76]
+        9'h094, // data[77]
+        9'h130, // data[78]
+        9'h04a, // data[79]
+        9'h181, // data[80]
+        9'h025, // data[81]
+        9'h08a, // data[82]
+        9'h150, // data[83]
+        9'h01f, // data[84]
+        9'h1e1, // data[85]
+        9'h03e, // data[86]
+        9'h1c3, // data[87]
+        9'h07c, // data[88]
+        9'h187, // data[89]
+        9'h0f8, // data[90]
+        9'h10f, // data[91]
+        9'h1f0, // data[92]
+        9'h02f, // data[93]
+        9'h1d1, // data[94]
+        9'h05e, // data[95]
+        9'h1a3, // data[96]
+        9'h0bc, // data[97]
+        9'h147, // data[98]
+        9'h178, // data[99]
+        9'h08f, // data[100]
+        9'h0f1, // data[101]
+        9'h11e, // data[102]
+        9'h1e2, // data[103]
+        9'h03d, // data[104]
+        9'h1c5, // data[105]
+        9'h07a, // data[106]
+        9'h18b, // data[107]
+        9'h0f4, // data[108]
+        9'h117, // data[109]
+        9'h1e8, // data[110]
+        9'h037, // data[111]
+        9'h1c9, // data[112]
+        9'h06e, // data[113]
+        9'h193, // data[114]
+        9'h0dc, // data[115]
+        9'h127, // data[116]
+        9'h1b8, // data[117]
+        9'h04f, // data[118]
+        9'h0f2, // data[119]
+        9'h11d, // data[120]
+        9'h1e4, // data[121]
+        9'h03b, // data[122]
+        9'h1c6, // data[123]
+        9'h079, // data[124]
+        9'h18d, // data[125]
+        9'h172, // data[126]
+        9'h097, // data[127]
+        9'h0e9, // data[128]
+        9'h12e, // data[129]
+        9'h1d2, // data[130]
+        9'h05d, // data[131]
+        9'h1a5, // data[132]
+        9'h0ba, // data[133]
+        9'h14b, // data[134]
+        9'h174, // data[135]
+        9'h09b, // data[136]
+        9'h0e5, // data[137]
+        9'h136, // data[138]
+        9'h1ca, // data[139]
+        9'h06d, // data[140]
+        9'h195, // data[141]
+        9'h0da, // data[142]
+        9'h12b, // data[143]
+        9'h1b4, // data[144]
+        9'h057, // data[145]
+        9'h0ea, // data[146]
+        9'h12d, // data[147]
+        9'h1d4, // data[148]
+        9'h05b, // data[149]
+        9'h1a6, // data[150]
+        9'h0b9, // data[151]
+        9'h14d, // data[152]
+        9'h1b2, // data[153]
+        9'h067, // data[154]
+        9'h1d8, // data[155]
+        9'h06b, // data[156]
+        9'h196, // data[157]
+        9'h075, // data[158]
+        9'h18e, // data[159]
+        9'h0d9, // data[160]
+        9'h133, // data[161]
+        9'h0ec, // data[162]
+        9'h11b, // data[163]
+        9'h0e6, // data[164]
+        9'h135, // data[165]
+        9'h1cc, // data[166]
+        9'h073, // data[167]
+        9'h199, // data[168]
+        9'h0ae, // data[169]
+        9'h14e, // data[170]
+        9'h171, // data[171]
+        9'h09d, // data[172]
+        9'h0e3, // data[173]
+        9'h13a, // data[174]
+        9'h0c7, // data[175]
+        9'h13c, // data[176]
+        9'h0cb, // data[177]
+        9'h155, // data[178]
+        9'h1aa, // data[179]
+        9'h076, // data[180]
+        9'h19c, // data[181]
+        9'h163, // data[182]
+        9'h0ad, // data[183]
+        9'h0d3, // data[184]
+        9'h15c, // data[185]
+        9'h1a9, // data[186]
+        9'h0b6, // data[187]
+        9'h153, // data[188]
+        9'h16c, // data[189]
+        9'h09e, // data[190]
+        9'h165, // data[191]
+        9'h0ab, // data[192]
+        9'h0d5, // data[193]
+        9'h15a, // data[194]
+        9'h1ac, // data[195]
+        9'h0b3, // data[196]
+        9'h156, // data[197]
+        9'h169, // data[198]
+        9'h0a7, // data[199]
+        9'h159, // data[200]
+        9'h0ce, // data[201]
+        9'h1b1, // data[202]
+        9'h0d6, // data[203]
+        9'h139, // data[204]
+        9'h166, // data[205]
+        9'h0cd, // data[206]
+        9'h19a, // data[207]
+        9'h0b5, // data[208]
+        9'h16a, // data[209]
+        9'h07f, // data[210]
+        9'h19f, // data[211]
+        9'h1e7, // data[212]
+        9'h1f9, // data[213]
+        9'h0fe, // data[214]
+        9'h13f, // data[215]
+        9'h1cf, // data[216]
+        9'h1f3, // data[217]
+        9'h1fc, // data[218]
+        9'h0bf, // data[219]
+        9'h15f, // data[220]
+        9'h1eb, // data[221]
+        9'h1f5, // data[222]
+        9'h17e, // data[223]
+        9'h0df, // data[224]
+        9'h1af, // data[225]
+        9'h1f6, // data[226]
+        9'h0fb, // data[227]
+        9'h17d, // data[228]
+        9'h1b7, // data[229]
+        9'h1db, // data[230]
+        9'h1ed, // data[231]
+        9'h1be, // data[232]
+        9'h0ef, // data[233]
+        9'h177, // data[234]
+        9'h1dd, // data[235]
+        9'h1fa, // data[236]
+        9'h0f7, // data[237]
+        9'h16f, // data[238]
+        9'h1bb, // data[239]
+        9'h1de, // data[240]
+        9'h0fd, // data[241]
+        9'h17b, // data[242]
+        9'h1bd, // data[243]
+        9'h1d7, // data[244]
+        9'h1ee, // data[245]
+        9'h1ff
+    };
+
+    typedef struct packed {
+        logic [CODE_WIDTH-1:0] error_pos; // error position (one-hot, [CHECK_WIDTH-1:0]=check, upper=data)
+        logic                  corrected; // a single-bit error was located and corrected
+        logic                  detected ; // an uncorrectable error was detected
+    } decode_result;
+
+    /// Compute the check bits (AND with the coefficient matrix, then XOR reduction).
+    function automatic logic [CHECK_WIDTH-1:0] encode(
+        input var logic [DATA_WIDTH-1:0] data
+    ) ;
+        logic [CHECK_WIDTH-1:0] check   ;
+        check[0] = ^(ENCODE_MATRIX_ROW_0 & data);
+        check[1] = ^(ENCODE_MATRIX_ROW_1 & data);
+        check[2] = ^(ENCODE_MATRIX_ROW_2 & data);
+        check[3] = ^(ENCODE_MATRIX_ROW_3 & data);
+        check[4] = ^(ENCODE_MATRIX_ROW_4 & data);
+        check[5] = ^(ENCODE_MATRIX_ROW_5 & data);
+        check[6] = ^(ENCODE_MATRIX_ROW_6 & data);
+        check[7] = ^(ENCODE_MATRIX_ROW_7 & data);
+        check[8] = ^(ENCODE_MATRIX_ROW_8 & data);
+        return check;
+    endfunction
+
+    /// Compute the syndrome (received check bits ^ recomputed check bits).
+    function automatic logic [CHECK_WIDTH-1:0] calc_syndrome(
+        input var logic [CODE_WIDTH-1:0] code
+    ) ;
+        logic [DATA_WIDTH-1:0]  data ;
+        logic [CHECK_WIDTH-1:0] check;
+        data  = code[CODE_WIDTH - 1-:DATA_WIDTH];
+        check = code[0+:CHECK_WIDTH];
+        return encode(data) ^ check;
+    endfunction
+
+    /// Determine the error position and flags (corrected/detected) from the syndrome.
+    /// A data-bit correction is honored only while its index is below the active width.
+    function automatic decode_result decode(
+        input var logic        [CHECK_WIDTH-1:0] syndrome,
+        input var int unsigned                   width   
+    ) ;
+        decode_result result;
+
+        // Each bit compares the syndrome with its own H column, so the comparisons are
+        // independent of each other. A non-zero syndrome that matches no column (including
+        // a data bit beyond the active width) leaves error_pos zero and is reported as detected.
+        for (int i = 0; i < CODE_WIDTH; i++) begin
+            result.error_pos[i] = syndrome == ERROR_SYNDROME[i] && i < CHECK_WIDTH + width;
+        end
+
+        result.corrected = result.error_pos != '0;
+        result.detected  = syndrome != '0 && !result.corrected;
+        return result;
+    endfunction
+endpackage
+//# sourceMappingURL=hamming_247_9_pkg.sv.map

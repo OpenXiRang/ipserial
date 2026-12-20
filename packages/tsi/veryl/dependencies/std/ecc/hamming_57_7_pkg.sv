@@ -1,0 +1,144 @@
+package __std_hamming_57_7_pkg;
+    // data width = 57 check width = 7
+    // row[6]: 111011101110110111011010100110010010101001100101001010100 | 1000000
+    // row[5]: 111101011101101110111001101001001100100110010100101010010 | 0100000
+    // row[4]: 110110111011110110110101010100110001011001010010101001010 | 0010000
+    // row[3]: 101111100111101101110110010011001010100101001010010101010 | 0001000
+    // row[2]: 111010111101011101101100101100100110010100101001100101001 | 0000100
+    // row[1]: 101111011010111011101101001010011001010010100110010100101 | 0000010
+    // row[0]: 110101110111011011011110010001100101001010011001010010101 | 0000001
+
+    localparam int unsigned DATA_WIDTH  = 57;
+    localparam int unsigned CHECK_WIDTH = 7;
+    localparam int unsigned CODE_WIDTH  = DATA_WIDTH + CHECK_WIDTH;
+
+    // Coefficient matrix for check-bit generation.
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_0 = 57'h1aeedbc8ca53295; // check[0] (31 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_1 = 57'h17b5dda53294ca5; // check[1] (31 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_2 = 57'h1d7aed964ca5329; // check[2] (31 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_3 = 57'h17cf6ec995294aa; // check[3] (31 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_4 = 57'h1b77b6aa62ca54a; // check[4] (31 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_5 = 57'h1ebb77349932952; // check[5] (31 ones)
+    localparam bit [DATA_WIDTH-1:0] ENCODE_MATRIX_ROW_6 = 57'h1dddbb53254ca54; // check[6] (31 ones)
+
+    // Syndrome produced by a single-bit error at each code bit.
+    localparam bit [CHECK_WIDTH-1:0] ERROR_SYNDROME [CODE_WIDTH] = '{
+        7'h01, // check[0]
+        7'h02, // check[1]
+        7'h04, // check[2]
+        7'h08, // check[3]
+        7'h10, // check[4]
+        7'h20, // check[5]
+        7'h40, // check[6]
+        7'h07, // data[0]
+        7'h38, // data[1]
+        7'h43, // data[2]
+        7'h1c, // data[3]
+        7'h61, // data[4]
+        7'h0e, // data[5]
+        7'h70, // data[6]
+        7'h0b, // data[7]
+        7'h34, // data[8]
+        7'h45, // data[9]
+        7'h1a, // data[10]
+        7'h62, // data[11]
+        7'h0d, // data[12]
+        7'h31, // data[13]
+        7'h46, // data[14]
+        7'h58, // data[15]
+        7'h23, // data[16]
+        7'h2c, // data[17]
+        7'h51, // data[18]
+        7'h16, // data[19]
+        7'h68, // data[20]
+        7'h13, // data[21]
+        7'h4c, // data[22]
+        7'h25, // data[23]
+        7'h2a, // data[24]
+        7'h52, // data[25]
+        7'h15, // data[26]
+        7'h29, // data[27]
+        7'h4a, // data[28]
+        7'h54, // data[29]
+        7'h26, // data[30]
+        7'h19, // data[31]
+        7'h64, // data[32]
+        7'h32, // data[33]
+        7'h49, // data[34]
+        7'h1f, // data[35]
+        7'h67, // data[36]
+        7'h79, // data[37]
+        7'h3e, // data[38]
+        7'h4f, // data[39]
+        7'h73, // data[40]
+        7'h7c, // data[41]
+        7'h2f, // data[42]
+        7'h57, // data[43]
+        7'h7a, // data[44]
+        7'h3d, // data[45]
+        7'h5b, // data[46]
+        7'h6d, // data[47]
+        7'h76, // data[48]
+        7'h37, // data[49]
+        7'h5d, // data[50]
+        7'h6b, // data[51]
+        7'h5e, // data[52]
+        7'h3b, // data[53]
+        7'h6e, // data[54]
+        7'h75, // data[55]
+        7'h7f
+    };
+
+    typedef struct packed {
+        logic [CODE_WIDTH-1:0] error_pos; // error position (one-hot, [CHECK_WIDTH-1:0]=check, upper=data)
+        logic                  corrected; // a single-bit error was located and corrected
+        logic                  detected ; // an uncorrectable error was detected
+    } decode_result;
+
+    /// Compute the check bits (AND with the coefficient matrix, then XOR reduction).
+    function automatic logic [CHECK_WIDTH-1:0] encode(
+        input var logic [DATA_WIDTH-1:0] data
+    ) ;
+        logic [CHECK_WIDTH-1:0] check   ;
+        check[0] = ^(ENCODE_MATRIX_ROW_0 & data);
+        check[1] = ^(ENCODE_MATRIX_ROW_1 & data);
+        check[2] = ^(ENCODE_MATRIX_ROW_2 & data);
+        check[3] = ^(ENCODE_MATRIX_ROW_3 & data);
+        check[4] = ^(ENCODE_MATRIX_ROW_4 & data);
+        check[5] = ^(ENCODE_MATRIX_ROW_5 & data);
+        check[6] = ^(ENCODE_MATRIX_ROW_6 & data);
+        return check;
+    endfunction
+
+    /// Compute the syndrome (received check bits ^ recomputed check bits).
+    function automatic logic [CHECK_WIDTH-1:0] calc_syndrome(
+        input var logic [CODE_WIDTH-1:0] code
+    ) ;
+        logic [DATA_WIDTH-1:0]  data ;
+        logic [CHECK_WIDTH-1:0] check;
+        data  = code[CODE_WIDTH - 1-:DATA_WIDTH];
+        check = code[0+:CHECK_WIDTH];
+        return encode(data) ^ check;
+    endfunction
+
+    /// Determine the error position and flags (corrected/detected) from the syndrome.
+    /// A data-bit correction is honored only while its index is below the active width.
+    function automatic decode_result decode(
+        input var logic        [CHECK_WIDTH-1:0] syndrome,
+        input var int unsigned                   width   
+    ) ;
+        decode_result result;
+
+        // Each bit compares the syndrome with its own H column, so the comparisons are
+        // independent of each other. A non-zero syndrome that matches no column (including
+        // a data bit beyond the active width) leaves error_pos zero and is reported as detected.
+        for (int i = 0; i < CODE_WIDTH; i++) begin
+            result.error_pos[i] = syndrome == ERROR_SYNDROME[i] && i < CHECK_WIDTH + width;
+        end
+
+        result.corrected = result.error_pos != '0;
+        result.detected  = syndrome != '0 && !result.corrected;
+        return result;
+    endfunction
+endpackage
+//# sourceMappingURL=hamming_57_7_pkg.sv.map
