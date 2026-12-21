@@ -22,6 +22,7 @@ cfg = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
 label = cfg.get("label", "")
 knobs = cfg.get("knobs", {})
 tx_on = bool(knobs.get("tx", True))
+dev_on = bool(knobs.get("device", False))
 
 CTRL, TICK, RXD, TXD, STATUS = 0x00, 0x04, 0x08, 0x0C, 0x10
 
@@ -83,7 +84,7 @@ typedef enum { DIdle, DWatch, DTx, DRx } DevSt deriving (Bits, Eq);
 
 (* synthesize *)
 module mkPs2@L@Tb(Empty);
-  Ps2Ifc#(8, 32) d <- mkPs2(Ps2Cfg { tx: @TX@ });
+  Ps2Ifc#(8, 32) d <- mkPs2(Ps2Cfg { tx: @TX@, device: @DEV@ });
 
   // ---- 键盘模型 ----
   Reg#(DevSt)     ds       <- mkReg(DIdle);
@@ -305,11 +306,108 @@ endpackage
 txt = (TEMPLATE.replace("@L@", label)
        .replace("@TXON@", str(tx_on))
        .replace("@TX@", "True" if tx_on else "False")
-       .replace("@TXB@", "1" if tx_on else "0")
+       .replace("@DEV@", "True" if dev_on else "False")
+       .replace("@TXB@", str((int(dev_on) << 1) | int(tx_on)))
        .replace("@TXPART@", tx_part)
        .replace("@VERDICT@", verdict)
        .replace("@CTRL@", f"{CTRL:02X}").replace("@TICK@", f"{TICK:02X}")
        .replace("@RXD@", f"{RXD:02X}").replace("@STATUS@", f"{STATUS:02X}"))
 
 (out / f"Ps2{label}Tb.bsv").write_text(txt, encoding="utf-8")
-print(f"  ps2 行为测试台就位：tx={tx_on}")
+print(f"  ps2 行为测试台就位：tx={tx_on} device={dev_on}")
+
+if dev_on:
+    dev_tb = f'''package Ps2{label}Tb;
+
+import StmtFSM::*;
+import ConfigReg::*;
+import RegIf::*;
+import Ps2::*;
+
+(* synthesize *)
+module mkPs2{label}Tb(Empty);
+  Ps2Ifc#(8, 32) host <- mkPs2(Ps2Cfg {{ tx: True, device: False }});
+  Ps2Ifc#(8, 32) dev  <- mkPs2(Ps2Cfg {{ tx: True, device: True }});
+
+  rule bus;
+    Bit#(1) c = (host.pins.clk_pull == 1 || dev.pins.clk_pull == 1) ? 0 : 1;
+    Bit#(1) d = (host.pins.data_pull == 1 || dev.pins.data_pull == 1) ? 0 : 1;
+    host.pins.clk_in(c); host.pins.data_in(d);
+    dev.pins.clk_in(c);  dev.pins.data_in(d);
+  endrule
+
+  Reg#(Bool)      bad    <- mkReg(False);
+  Reg#(Bit#(32))  rdR    <- mkReg(0);
+  Reg#(Bool)      waitR  <- mkReg(False);
+  Reg#(UInt#(32)) waited <- mkReg(0);
+  Reg#(UInt#(32)) cyc    <- mkConfigReg(0);
+
+  function Action wrH(Bit#(8) a, Bit#(32) v) = action
+    let _ <- host.regs.access(RegReq {{ addr: a, write: True, wdata: v, wstrb: 4'hF }});
+  endaction;
+  function Action wrD(Bit#(8) a, Bit#(32) v) = action
+    let _ <- dev.regs.access(RegReq {{ addr: a, write: True, wdata: v, wstrb: 4'hF }});
+  endaction;
+  function Action rdH(Bit#(8) a) = action
+    let x <- host.regs.access(RegReq {{ addr: a, write: False, wdata: 0, wstrb: 4'hF }});
+    rdR <= x.rdata;
+  endaction;
+  function Action rdD(Bit#(8) a) = action
+    let x <- dev.regs.access(RegReq {{ addr: a, write: False, wdata: 0, wstrb: 4'hF }});
+    rdR <= x.rdata;
+  endaction;
+  function Stmt waitH(Bit#(32) m) = seq
+    waitR <= True; waited <= 0;
+    while (waitR) action
+      let x <- host.regs.access(RegReq {{ addr: 8'h10, write: False, wdata: 0, wstrb: 4'hF }});
+      waited <= waited + 1;
+      waitR <= (x.rdata & m) == 0 && waited < 40000;
+    endaction
+  endseq;
+
+  Stmt test = seq
+    wrH(8'h04, 0); wrH(8'h00, 1);
+    wrD(8'h04, 0); wrD(8'h1C, 3); // en=1, ien=1
+
+    // 1. Device -> Host scancode 0x1C
+    wrD(8'h20, 32'h1C);
+    wrD(8'h1C, 32'h7); // tx_go=1, ien=1, en=1
+    waitH(1);
+    rdH(8'h08);
+    action if (rdR[7:0] != 8'h1C) begin $display("FAIL dev->host got %02h want 1C", rdR[7:0]); bad <= True; end endaction
+    delay(60);
+    rdD(8'h28);
+    action if (rdR[1] != 1) begin $display("FAIL dev txdone=0"); bad <= True; end endaction
+    wrH(8'h10, 32'h0F);
+    wrD(8'h28, 32'h07);
+
+    // 2. Host -> Device 0xFF Reset -> Device auto-replies 0xFA ACK + 0xAA BAT
+    wrH(8'h0C, 32'hFF);
+    waitH(4);
+    rdD(8'h24);
+    action if (rdR[7:0] != 8'hFF) begin $display("FAIL host->dev got %02h want FF", rdR[7:0]); bad <= True; end endaction
+    rdD(8'h28);
+    action if (rdR[2] != 1 || rdR[0] != 1) begin $display("FAIL dev bat/rxv st=%08h", rdR); bad <= True; end endaction
+    waitH(1);
+    rdH(8'h08);
+    action if (rdR[7:0] != 8'hFA) begin $display("FAIL auto reply0=%02h want FA", rdR[7:0]); bad <= True; end endaction
+    wrH(8'h10, 32'h0F);
+    waitH(1);
+    rdH(8'h08);
+    action if (rdR[7:0] != 8'hAA) begin $display("FAIL auto reply1=%02h want AA", rdR[7:0]); bad <= True; end endaction
+  endseq;
+
+  FSM fsm <- mkFSM(test);
+  Reg#(Bool) started <- mkReg(False);
+  rule go (!started); started <= True; fsm.start; endrule
+  rule tick_; cyc <= cyc + 1; if (cyc > 300000) begin $display("TIMEOUT"); $finish(1); end endrule
+  rule fin (started && fsm.done);
+    if (bad) $display("FAILED");
+    else $display("PASS ps2 device back-to-back scancode, 0xFF Reset -> 0xFA ACK + 0xAA BAT");
+    $finish(bad ? 1 : 0);
+  endrule
+endmodule
+
+endpackage
+'''
+    (out / f"Ps2{label}Tb.bsv").write_text(dev_tb, encoding="utf-8")

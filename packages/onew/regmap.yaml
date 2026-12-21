@@ -45,6 +45,31 @@ regs:
     offset: 0x20
     desc: software interrupt clear (write 1 to clear)
     fields: [ { name: sw, bits: "0:0", sw: w, hw: r, reset: 0 } ]
+  - name: slv_ctrl
+    offset: 0x24
+    desc: 1-Wire slave/device responder control
+    feature: slave
+    fields:
+      - { name: en,  bits: "0:0", sw: rw, hw: r, reset: 0 }
+      - { name: ien, bits: "1:1", sw: rw, hw: r, reset: 0 }
+  - name: slv_rom_lo
+    offset: 0x28
+    desc: 64-bit slave ROM ID low word (family code in [7:0])
+    feature: slave
+    fields: [ { name: val, width: 32, sw: rw, hw: r, reset: 0x00000028 } ]
+  - name: slv_rom_hi
+    offset: 0x2C
+    desc: 64-bit slave ROM ID high word (CRC-8 in [31:24])
+    feature: slave
+    fields: [ { name: val, width: 32, sw: rw, hw: r, reset: 0xA5000000 } ]
+  - name: slv_stat
+    offset: 0x30
+    desc: 1-Wire slave status and last received ROM command
+    feature: slave
+    fields:
+      - { name: presence_sent, bits: "0:0",  sw: rw, onwrite: woclr, hw: r, hwset: true, stickybit: true, reset: 0 }
+      - { name: cmd_rx,        bits: "1:1",  sw: rw, onwrite: woclr, hw: r, hwset: true, stickybit: true, reset: 0 }
+      - { name: last_cmd,      bits: "15:8", sw: r, hw: w, volatile: true }
   - name: arch_id
     offset: 0xF4
     desc: architecture identifier

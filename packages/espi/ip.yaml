@@ -40,6 +40,10 @@ features:
     type: bool
     default: true
     desc: Enable legacy LPC port 80h POST code capture
+  target:
+    type: bool
+    default: false
+    desc: Enable eSPI Target/Peripheral responder mode
 test:
   unused:
   - oob_tx_wr
@@ -53,6 +57,9 @@ test:
     lpc: false
   - fifoDepth: 32
     lpc: true
+  - fifoDepth: 16
+    lpc: true
+    target: true
 emit:
 - kind: bsv
   package: Espi

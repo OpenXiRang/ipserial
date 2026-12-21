@@ -23,6 +23,11 @@ regs:
     offset: 0x10
     desc: Encoded / scrambled 16-bit lane word
     fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: rx_sample
+    offset: 0x18
+    desc: Descrambled 16-bit RX lane sample
+    feature: rx
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
   - name: sts
     offset: 0x14
     desc: Status ([1:0] link_state 0=CGS 1=ILA 2=DATA, [2] sync_n_high, [3] scrambled)

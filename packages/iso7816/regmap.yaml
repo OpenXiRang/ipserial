@@ -31,6 +31,16 @@ regs:
     offset: 0x18
     desc: Status ([0] atr_ready, [1] rx_valid, [2] par_ok, [15:8] rx_cnt)
     fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: card_ctrl
+    offset: 0x1C
+    desc: Smartcard card-side responder control ([0] card_en)
+    feature: card
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
+  - name: card_rsp
+    offset: 0x20
+    desc: Last card-side APDU response word ([15:0] SW1/SW2, [23:16] cmd_ins, [31:24] apdu_cnt)
+    feature: card
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
   - name: arch_id
     offset: 0xF4
     desc: Architecture identifier

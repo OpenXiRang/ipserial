@@ -40,6 +40,32 @@ regs:
     offset: 0x18
     desc: software interrupt clear (write 1 to clear)
     fields: [ { name: sw, bits: "0:0", sw: w, hw: r, reset: 0 } ]
+  - name: dev_ctrl
+    offset: 0x1C
+    desc: PS/2 device-side keyboard/mouse responder control
+    feature: device
+    fields:
+      - { name: en,    bits: "0:0", sw: rw, hw: r, reset: 0 }
+      - { name: ien,   bits: "1:1", sw: rw, hw: r, reset: 0 }
+      - { name: tx_go, bits: "2:2", sw: w, hw: na, swmod: true, wrdata: true, reset: 0 }
+  - name: dev_txd
+    offset: 0x20
+    desc: byte for device to transmit to host
+    feature: device
+    fields: [ { name: val, bits: "7:0", sw: rw, hw: r, reset: 0 } ]
+  - name: dev_rxd
+    offset: 0x24
+    desc: last command byte received from host
+    feature: device
+    fields: [ { name: val, bits: "7:0", sw: r, hw: w, volatile: true } ]
+  - name: dev_stat
+    offset: 0x28
+    desc: PS/2 device status flags
+    feature: device
+    fields:
+      - { name: rxv,      bits: "0:0", sw: rw, onwrite: woclr, hw: r, hwset: true, stickybit: true, reset: 0 }
+      - { name: txdone,   bits: "1:1", sw: rw, onwrite: woclr, hw: r, hwset: true, stickybit: true, reset: 0 }
+      - { name: bat_sent, bits: "2:2", sw: rw, onwrite: woclr, hw: r, hwset: true, stickybit: true, reset: 0 }
   - name: arch_id
     offset: 0xF4
     desc: architecture identifier

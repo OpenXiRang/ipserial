@@ -7,9 +7,10 @@ import SpiRegs::*;
 
 // 本包不认识任何总线：对外只给中立的 RegIf，接哪种总线由 wrap 或装配决定。
 typedef struct {
-  Bool loopback;
-  Bool dmaReq;
-  Bool xip;
+  Bool   loopback;
+  Bool   dmaReq;
+  Bool   xip;
+  String role;
 } SpiCfg;
 
 // 一帧的节拍（19.9）。Lead、Tail、Rest、Gap 各数一段延时，单位都是一个 SCK 周期
@@ -32,6 +33,15 @@ interface SpiDmaPins;
   (* always_ready, result = "dma_rx_req" *) method Bit#(1) rx_req;
 endinterface
 
+interface SpiSlavePins#(numeric type io);
+  (* always_ready, result = "slv_io_o" *)  method Bit#(io) io_o;
+  (* always_ready, result = "slv_io_oe" *) method Bit#(io) io_oe;
+  (* always_ready, always_enabled, prefix = "" *)
+  method Action slave_in((* port = "slv_sck_i" *)  Bit#(1) sck,
+                         (* port = "slv_cs_n_i" *) Bit#(1) cs_n,
+                         (* port = "slv_io_i" *)   Bit#(io) v);
+endinterface
+
 interface SpiIfc#(numeric type aw, numeric type dw,
                   numeric type fifoDepth, numeric type csWidth,
                   numeric type lines);
@@ -39,6 +49,7 @@ interface SpiIfc#(numeric type aw, numeric type dw,
   interface SpiPins#(csWidth, TMax#(2, lines)) pins;
   interface SpiDmaPins          dma;
   interface RegTarget#(24, 32)  xip;
+  interface SpiSlavePins#(TMax#(2, lines)) slv;
   (* always_ready *) method Bool irq;
 endinterface
 
@@ -51,6 +62,10 @@ module mkSpi#(SpiCfg cfg)(SpiIfc#(aw, dw, fifoDepth, csWidth, lines))
 
   SpiRegsIfc#(aw, dw, fifoDepth, csWidth, lines) r <- mkSpiRegs(
       SpiRegsCfg { loopback: cfg.loopback, xip: cfg.xip });
+
+  Bool slvRoleEn = (cfg.role != "master");
+  Bool slvOnly   = (cfg.role == "slave");
+  Bit#(2) roleBits = slvOnly ? 2'd1 : ((cfg.role == "dual") ? 2'd2 : 2'd0);
 
   // 去守卫按端口给：软件那一端走 always_ready 的总线方法，硬件那一端走规则。
   // 接收的入队也去守卫：带守卫时 notFull 被提到整条移位规则头上，接收队列一满
@@ -67,7 +82,7 @@ module mkSpi#(SpiCfg cfg)(SpiIfc#(aw, dw, fifoDepth, csWidth, lines))
   Reg#(Bit#(8))   shTx  <- mkReg(0);
   Reg#(Bit#(8))   shRx  <- mkReg(0);
   Reg#(Bool)      txPend <- mkReg(False);
-  Wire#(Bit#(TMax#(2, lines))) ioIn <- mkBypassWire;
+  Wire#(Bit#(TMax#(2, lines))) ioIn <- mkDWire(0);
 
   Wire#(Bool)            xipV     <- mkDWire(False);
   Wire#(RegReq#(24, 32)) xipQ     <- mkDWire(unpack(0));
@@ -151,9 +166,124 @@ module mkSpi#(SpiCfg cfg)(SpiIfc#(aw, dw, fifoDepth, csWidth, lines))
     if (moved && csOn) csDrop[0] <= True;
   endrule
 
+  // ---- Slave / Target engine (active when role is slave or dual) ----
+  FIFOF#(Bit#(8)) slvTxq <- mkGSizedFIFOF(True, True, valueOf(fifoDepth));
+  FIFOF#(Bit#(8)) slvRxq <- mkGSizedFIFOF(True, True,  valueOf(fifoDepth));
+  Reg#(Bit#(8))   slvRxIn    <- mkReg(0);
+  Reg#(Bit#(8))   slvRxOut   <- mkReg(0);
+  Bit#(8)         slvRxLevel = slvRxIn - slvRxOut;
+  Reg#(Bool)      slvTxPend  <- mkReg(False);
+  Reg#(Bool)      slvPopPend <- mkReg(False);
+  Reg#(Bit#(1))   slvSckPrev <- mkReg(0);
+  Reg#(Bit#(1))   slvCsPrev  <- mkReg(1);
+  Reg#(Bit#(8))   slvShTx    <- mkReg(0);
+  Reg#(Bit#(8))   slvShRx    <- mkReg(0);
+  Reg#(Bit#(4))   slvBitn    <- mkReg(0);
+  Reg#(Bool)      slvFirstEdge <- mkReg(True);
+  Reg#(Bool)      slvActive  <- mkConfigReg(False);
+  Wire#(Bit#(1))  slvSckIn   <- mkDWire(0);
+  Wire#(Bit#(1))  slvCsIn    <- mkDWire(1);
+  Wire#(Bit#(TMax#(2, lines))) slvIoIn <- mkDWire(0);
+
+  Bool slvActiveMode = slvRoleEn && (r.slv_ctrl_en == 1) && (slvOnly || r.slv_ctrl_sel_dual == 1);
+  Bool slvLsb        = multi && (r.slv_ctrl_endian == 1);
+  Bool slvSendOnly   = multi && (r.slv_ctrl_dir == 1);
+  Bool slvRecvOnly   = multi && (r.slv_ctrl_dir == 0);
+
+  rule slv_mark (slvRoleEn);
+    slvTxPend  <= r.slv_txdata_data_wr;
+    slvPopPend <= r.slv_rxdata_data_rd;
+  endrule
+
+  rule slv_push (slvRoleEn && slvTxPend && slvTxq.notFull);
+    slvTxq.enq(r.slv_txdata_data);
+  endrule
+
+  rule slv_pop (slvRoleEn && slvPopPend && slvRxq.notEmpty);
+    slvRxq.deq;
+    slvRxOut <= slvRxOut + 1;
+  endrule
+
+  rule slv_step (slvRoleEn);
+    Bit#(1) sckNow = slvSckIn;
+    Bit#(1) csNow  = slvCsIn;
+    slvSckPrev <= sckNow;
+    slvCsPrev  <= csNow;
+    Bool rise = (slvSckPrev == 0) && (sckNow == 1);
+    Bool fall = (slvSckPrev == 1) && (sckNow == 0);
+    Bool leadEdge  = (r.slv_ctrl_cpol == 0) ? rise : fall;
+    Bool trailEdge = (r.slv_ctrl_cpol == 0) ? fall : rise;
+    Bool sampleEdge = (r.slv_ctrl_cpha == 0) ? leadEdge  : trailEdge;
+    Bool shiftEdge  = (r.slv_ctrl_cpha == 0) ? trailEdge : leadEdge;
+
+    if (!slvActiveMode || csNow == 1) begin
+      slvActive    <= False;
+      slvBitn      <= 0;
+      slvFirstEdge <= True;
+    end else if (slvCsPrev == 1 && csNow == 0) begin
+      slvActive    <= True;
+      slvBitn      <= 0;
+      slvFirstEdge <= True;
+      slvShRx      <= 0;
+      if (slvTxq.notEmpty) begin
+        slvShTx <= slvTxq.first;
+        slvTxq.deq;
+      end else begin
+        slvShTx <= 8'h00;
+        r.slv_stat_tx_under_set(1);
+      end
+    end else if (slvActive) begin
+      Bit#(8) got = multi ? zeroExtend(slvIoIn) : zeroExtend(slvIoIn[0]);
+      Bit#(5) nxt = zeroExtend(slvBitn) + fromInteger(nl);
+      if (sampleEdge) begin
+        Bit#(8) rxNext = slvLsb
+          ? ((slvShRx >> nl) | (got << (8 - nl)))
+          : ((slvShRx << nl) | got);
+        slvShRx <= rxNext;
+        if (nxt >= 8 && !slvSendOnly) begin
+          if (slvRxq.notFull) begin
+            slvRxq.enq(rxNext);
+            slvRxIn <= slvRxIn + 1;
+          end else begin
+            r.slv_stat_rx_over_set(1);
+          end
+          r.slv_stat_frame_done_set(1);
+        end
+      end else if (shiftEdge) begin
+        if (r.slv_ctrl_cpha == 1 && slvFirstEdge) begin
+          slvFirstEdge <= False;
+        end else if (nxt >= 8) begin
+          slvBitn <= 0;
+          if (slvTxq.notEmpty) begin
+            slvShTx <= slvTxq.first;
+            slvTxq.deq;
+          end else begin
+            slvShTx <= 8'h00;
+            r.slv_stat_tx_under_set(1);
+          end
+        end else begin
+          slvShTx <= slvLsb ? (slvShTx >> nl) : (slvShTx << nl);
+          slvBitn <= truncate(nxt);
+        end
+      end
+    end
+  endrule
+
+  rule slv_status;
+    r.slv_txdata_full_in(slvRoleEn ? (slvTxq.notFull ? 0 : 1) : 1);
+    r.slv_rxdata_data_in(slvRoleEn ? slvRxq.first : 0);
+    r.slv_rxdata_empty_in(slvRoleEn ? (slvRxq.notEmpty ? 0 : 1) : 1);
+    r.slv_stat_cs_active_in(slvRoleEn && slvActive ? 1 : 0);
+    r.slv_stat_rx_cnt_in(slvRoleEn ? slvRxLevel : 0);
+  endrule
+
+  Bit#(TMax#(2, lines)) slvOutBit =
+      truncate((slvLsb ? slvShTx : (slvShTx >> (8 - nl))) & (multi ? ((1 << nl) - 1) : 1));
+  Bit#(TMax#(2, lines)) slvIoOutVal = multi ? slvOutBit : zeroExtend({slvOutBit[0], 1'b0});
+
   // 该放的先放；有帧要发时，没按着就按下再数 cssck，按着或 OFF 就直接装帧
   // fctrl.en == 1 时由 XIP 引擎独占引脚，普通 FIFO 发送暂停在 Idle
-  rule idle (st == Idle && !(cfg.xip && r.fctrl_en == 1));
+  rule idle (st == Idle && !(cfg.xip && r.fctrl_en == 1) && !(slvRoleEn && (slvOnly || r.slv_ctrl_sel_dual == 1)));
     if (csOn && (csDrop[1] || !keep)) begin
       st   <= Tail;
       dly  <= r.delay0_sckcs;
@@ -258,7 +388,7 @@ module mkSpi#(SpiCfg cfg)(SpiIfc#(aw, dw, fifoDepth, csWidth, lines))
   Bit#(8) l8 = fromInteger(valueOf(lines));
   rule drive_id;
     r.arch_id_in(32'h0600_0005);
-    r.cap_in({ f8, c8, l8, 5'h0, pack(cfg.xip), pack(cfg.dmaReq), pack(cfg.loopback) });
+    r.cap_in({ f8, c8, l8, 3'h0, roleBits, pack(cfg.xip), pack(cfg.dmaReq), pack(cfg.loopback) });
     r.version_in(32'h0001_0000);
   endrule
 
@@ -438,9 +568,21 @@ module mkSpi#(SpiCfg cfg)(SpiIfc#(aw, dw, fifoDepth, csWidth, lines))
     method Bool rspValid = xipAnsV;
     method RegRsp#(32) rsp = xipAnsR;
   endinterface
+  interface SpiSlavePins slv;
+    method Bit#(TMax#(2, lines)) io_o  = slvIoOutVal;
+    method Bit#(TMax#(2, lines)) io_oe = (slvActiveMode && slvActive && slvCsIn == 0)
+        ? (multi ? (slvRecvOnly ? 0 : '1) : zeroExtend(2'b10))
+        : 0;
+    method Action slave_in(Bit#(1) sck, Bit#(1) cs_n, Bit#(TMax#(2, lines)) v);
+      slvSckIn._write(sck);
+      slvCsIn._write(cs_n);
+      slvIoIn._write(v);
+    endmethod
+  endinterface
   // 与喂给 ip 的是同一个表达式
   method Bool irq = ((r.ie_txwm == 1) && (txLevel < zeroExtend(r.txmark) || swIrq[0] == 1))
-                 || ((r.ie_rxwm == 1) && (rxLevel > zeroExtend(r.rxmark) || swIrq[1] == 1));
+                 || ((r.ie_rxwm == 1) && (rxLevel > zeroExtend(r.rxmark) || swIrq[1] == 1))
+                 || (slvRoleEn && (r.slv_ctrl_ien == 1) && (r.slv_stat_frame_done == 1 || r.slv_stat_tx_under == 1 || r.slv_stat_rx_over == 1));
 endmodule
 
 endpackage

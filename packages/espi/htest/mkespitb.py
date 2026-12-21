@@ -10,6 +10,27 @@ label = cfg.get("label", "")
 k = cfg.get("knobs") or {}
 fd = int(k.get("fifoDepth", 16))
 lpc = bool(k.get("lpc", True))
+tgt = bool(k.get("target", False))
+
+tgt_checks = f"""      10: begin
+        let _ <- dut.regs.access(RegReq {{ addr: 8'h3C, write: True, wdata: 32'h0000_00A7, wstrb: 4'hF }}); // tgt_en, vw_echo, oob_ack, rsp=0xA
+      end
+      11: begin
+        let _ <- dut.regs.access(RegReq {{ addr: 8'h04, write: True, wdata: 32'h0000_0055, wstrb: 4'hF }});
+      end
+      12: begin
+        let _ <- dut.regs.access(RegReq {{ addr: 8'h0C, write: True, wdata: 32'hCAFE_BABE, wstrb: 4'hF }});
+      end
+      14: begin
+        let vw <- dut.regs.access(RegReq {{ addr: 8'h08, write: False, wdata: 0, wstrb: 4'hF }});
+        let pr <- dut.regs.access(RegReq {{ addr: 8'h34, write: False, wdata: 0, wstrb: 4'hF }});
+        let rs <- dut.regs.access(RegReq {{ addr: 8'h38, write: False, wdata: 0, wstrb: 4'hF }});
+        if (vw.rdata != 32'hFFFF_FFAA || pr.rdata != 32'hCAFE_BABE || rs.rdata[3:0] != 4'hA || rs.rdata[9] != 1'b1) begin
+          $display("FAIL espi target vw=%08h pr=%08h rs=%08h", vw.rdata, pr.rdata, rs.rdata);
+          failNow = True;
+        end
+      end
+      default: if (step >= 16) begin""" if tgt else """      default: if (step >= 11) begin"""
 
 (out / f"Espi{label}Tb.bsv").write_text(f'''package Espi{label}Tb;
 
@@ -19,7 +40,7 @@ import Espi::*;
 
 (* synthesize *)
 module mkEspi{label}Tb(Empty);
-  EspiIfc#(8, 32, {fd}) dut <- mkEspi(EspiCfg {{ lpc: {str(lpc).title()} }});
+  EspiIfc#(8, 32, {fd}) dut <- mkEspi(EspiCfg {{ lpc: {str(lpc).title()}, target: {str(tgt).title()} }});
   Reg#(Bit#(8)) step <- mkConfigReg(0);
   Reg#(Bool) bad <- mkReg(False);
   Reg#(Bool) irqObs <- mkConfigReg(False);
@@ -60,7 +81,7 @@ module mkEspi{label}Tb(Empty);
           failNow = True;
         end
       end
-      default: if (step >= 11) begin
+{tgt_checks}
         if (bad || failNow) $finish(1);
         else begin $display("PASS EspiTb"); $finish(0); end
       end

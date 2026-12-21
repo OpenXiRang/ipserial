@@ -12,6 +12,7 @@ import Ps2Regs::*;
 
 typedef struct {
   Bool tx;
+  Bool device;
 } Ps2Cfg;
 
 interface Ps2Pins;
@@ -35,7 +36,7 @@ module mkPs2#(Ps2Cfg cfg)(Ps2Ifc#(aw, dw))
     provisos (Mul#(TDiv#(dw, 8), 8, dw), Add#(_a, 8, aw), Add#(_b, 1, dw),
               Add#(_c, 8, dw), Add#(_d, 16, dw), Add#(_e, 32, dw));
 
-  Ps2RegsIfc#(aw, dw) r <- mkPs2Regs(Ps2RegsCfg { tx: cfg.tx });
+  Ps2RegsIfc#(aw, dw) r <- mkPs2Regs(Ps2RegsCfg { tx: cfg.tx, device: cfg.device });
 
   // 恒值的只读寄存器：特性关掉时占位，综合器整片消掉
   function Reg#(t) roReg(t v) = interface Reg;
@@ -77,6 +78,23 @@ module mkPs2#(Ps2Cfg cfg)(Ps2Ifc#(aw, dw))
   Wire#(Bool) irqSetW <- mkDWire(False);
   Wire#(Bool) irqClrW <- mkDWire(False);
 
+  // ---- PS/2 Device / Keyboard-Mouse responder (active when cfg.device && dev_ctrl.en == 1) ----
+  Reg#(Bool)     devTxGo[2] <- mkCReg(2, False);
+  Reg#(Bit#(16)) devSub     <- mkReg(0);
+  Reg#(UInt#(8)) devHalfCnt <- mkReg(0);
+  Reg#(Bit#(3))  devSt      <- mkReg(0); // 0=Idle, 1=TxClk, 2=RxClk, 3=RxAck, 4=AutoQ
+  Reg#(UInt#(4)) devBit     <- mkReg(0);
+  Reg#(Bit#(11)) devSh      <- mkReg(0);
+  Reg#(Bit#(1))  devCkPull  <- mkReg(0);
+  Reg#(Bit#(1))  devDaPull  <- mkReg(0);
+  Reg#(Bit#(8))  devRxR     <- mkReg(0);
+  Reg#(Bit#(8))  devAuto0   <- mkReg(0);
+  Reg#(Bit#(8))  devAuto1   <- mkReg(0);
+  Reg#(UInt#(2)) devAutoN   <- mkReg(0);
+  Reg#(Bool)     devRtsSaw  <- mkReg(False);
+  Reg#(Bit#(2))  devCs      <- mkReg(2'b11);
+  Reg#(Bit#(2))  devDs      <- mkReg(2'b11);
+
   rule track_sw_irq;
     if (irqClrW) swIrq <= False;
     else if (irqSetW) swIrq <= True;
@@ -84,15 +102,142 @@ module mkPs2#(Ps2Cfg cfg)(Ps2Ifc#(aw, dw))
 
   rule drive_id;
     r.arch_id_in(32'h0600_000C);
-    r.cap_in({ 31'h0, pack(cfg.tx) });
+    r.cap_in({ 30'h0, pack(cfg.device), pack(cfg.tx) });
     r.version_in(32'h0001_0000);
   endrule
 
   rule mark;
     if (r.txd_wr) pend[1] <= tagged Valid r.txd_wr_val;
+    if (cfg.device && r.dev_ctrl_tx_go_wr && r.dev_ctrl_tx_go_wr_val == 1) devTxGo[1] <= True;
   endrule
 
-  rule engine;
+  rule dev_engine (cfg.device);
+    Bit#(1) c = devCs[1];
+    Bit#(1) d = devDs[1];
+    devCs <= { devCs[0], clkIn };
+    devDs <= { devDs[0], dataIn };
+    Bool us = (devSub >= r.tick);
+    devSub <= us ? 0 : (devSub + 1);
+    devTxGo[0] <= False;
+
+    if (r.dev_ctrl_en == 0) begin
+      devSt     <= 0;
+      devCkPull <= 0;
+      devDaPull <= 0;
+      devRtsSaw <= False;
+      devAutoN  <= 0;
+    end else begin
+      case (devSt)
+        0: begin
+          Bit#(1) nck = 0;
+          Bit#(1) nda = 0;
+          // Host RTS: clock pulled low (inhibit >=100us) then released while data is low
+          if (c == 0) begin
+            devRtsSaw <= True;
+          end else if (devRtsSaw && c == 1 && d == 0) begin
+            devRtsSaw  <= False;
+            devSt      <= 2;
+            devBit     <= 0;
+            devHalfCnt <= 0;
+            devSh      <= 0;
+          end else if (devAutoN != 0) begin
+            Bit#(8) ab = (devAutoN == 2) ? devAuto0 : devAuto1;
+            if (devAutoN == 2) begin
+              devAuto0 <= devAuto1;
+              devAutoN <= 1;
+            end else begin
+              devAutoN <= 0;
+            end
+            devSh      <= { 1'b1, ~(^ab), ab, 1'b0 };
+            devSt      <= 1;
+            devBit     <= 0;
+            devHalfCnt <= 0;
+            nda        = 1; // start bit = 0
+          end else if (devTxGo[0]) begin
+            Bit#(8) tb = r.dev_txd;
+            devSh      <= { 1'b1, ~(^tb), tb, 1'b0 };
+            devSt      <= 1;
+            devBit     <= 0;
+            devHalfCnt <= 0;
+            nda        = 1; // start bit = 0
+          end
+          devCkPull <= nck;
+          devDaPull <= nda;
+        end
+        1: begin
+          // Device->Host transmit: 40us low / 40us high clock (~12.5 kHz); data valid on falling edge
+          if (us) begin
+            if (devHalfCnt == 39) begin
+              devHalfCnt <= 0;
+              if (devCkPull == 0) begin
+                devCkPull <= 1; // falling edge (host samples)
+              end else begin
+                devCkPull <= 0; // rising edge (update next bit)
+                if (devBit == 10) begin
+                  devSt     <= 0;
+                  devDaPull <= 0;
+                  r.dev_stat_txdone_set(1);
+                end else begin
+                  devBit    <= devBit + 1;
+                  devDaPull <= ~devSh[devBit + 1];
+                end
+              end
+            end else devHalfCnt <= devHalfCnt + 1;
+          end
+        end
+        2: begin
+          // Host->Device receive: generate 10 clocks, sample data on rising edge (after host updates on falling edge)
+          if (us) begin
+            if (devHalfCnt == 39) begin
+              devHalfCnt <= 0;
+              if (devCkPull == 0) begin
+                devCkPull <= 1; // falling edge (host shifts next bit)
+              end else begin
+                devCkPull <= 0; // rising edge (device samples)
+                devSh <= { d, devSh[10:1] };
+                if (devBit == 9) begin
+                  devSt  <= 3;
+                  devBit <= 0;
+                  devDaPull <= 1; // drive ACK low before 11th clock
+                end else devBit <= devBit + 1;
+              end
+            end else devHalfCnt <= devHalfCnt + 1;
+          end
+        end
+        3: begin
+          // 11th clock ACK pulse, then queue auto-reply for 0xFF Reset / 0xF2 Read ID
+          if (us) begin
+            if (devHalfCnt == 39) begin
+              devHalfCnt <= 0;
+              if (devCkPull == 0) begin
+                devCkPull <= 1;
+              end else begin
+                Bit#(8) cmd = devSh[8:1];
+                devCkPull <= 0;
+                devDaPull <= 0;
+                devRxR    <= cmd;
+                r.dev_stat_rxv_set(1);
+                if (cmd == 8'hFF) begin
+                  devAuto0 <= 8'hFA;
+                  devAuto1 <= 8'hAA;
+                  devAutoN <= 2;
+                  r.dev_stat_bat_sent_set(1);
+                end else if (cmd == 8'hF2) begin
+                  devAuto0 <= 8'hFA;
+                  devAuto1 <= 8'hAB;
+                  devAutoN <= 2;
+                end
+                devSt <= 0;
+              end
+            end else devHalfCnt <= devHalfCnt + 1;
+          end
+        end
+        default: devSt <= 0;
+      endcase
+    end
+  endrule
+
+  rule engine (!(cfg.device && r.dev_ctrl_en == 1));
     Bit#(1) c  = cs[1];
     Bit#(1) dd = dsy[1];
     cs    <= {cs[0], clkIn};
@@ -204,6 +349,7 @@ module mkPs2#(Ps2Cfg cfg)(Ps2Ifc#(aw, dw))
   rule show;
     r.rxd_in(rx);
     r.status_busy_in(st != Idle ? 1 : 0);
+    r.dev_rxd_in(cfg.device ? devRxR : 0);
   endrule
 
   interface RegIf regs;
@@ -218,13 +364,14 @@ module mkPs2#(Ps2Cfg cfg)(Ps2Ifc#(aw, dw))
     endmethod
   endinterface
   interface Ps2Pins pins;
-    method Bit#(1) clk_pull = cPull;
-    method Bit#(1) data_pull = dPull;
+    method Bit#(1) clk_pull  = (cfg.device && r.dev_ctrl_en == 1) ? devCkPull : cPull;
+    method Bit#(1) data_pull = (cfg.device && r.dev_ctrl_en == 1) ? devDaPull : dPull;
     method Action clk_in(Bit#(1) v); clkIn._write(v); endmethod
     method Action data_in(Bit#(1) v); dataIn._write(v); endmethod
   endinterface
-  method Bool irq = (swIrq || r.status_rxv == 1 || r.status_rxerr == 1 ||
-                     r.status_txdone == 1 || r.status_txerr == 1) && r.ctrl_ien == 1;
+  method Bool irq = ((swIrq || r.status_rxv == 1 || r.status_rxerr == 1 ||
+                      r.status_txdone == 1 || r.status_txerr == 1) && r.ctrl_ien == 1)
+                 || (cfg.device && r.dev_ctrl_ien == 1 && (r.dev_stat_rxv == 1 || r.dev_stat_txdone == 1 || r.dev_stat_bat_sent == 1));
 endmodule
 
 endpackage

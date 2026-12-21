@@ -10,6 +10,24 @@ label = cfg.get("label", "")
 k = cfg.get("knobs") or {}
 mb = int(k.get("maxBeats", 8))
 cc = bool(k.get("crcCheck", True))
+host_en = bool(k.get("host", False))
+
+host_checks = f"""      18: begin
+        let _ <- dut.regs.access(RegReq {{ addr: 8'h1C, write: True, wdata: 32'h0000_0021, wstrb: 4'hF }});
+      end
+      19: begin
+        let _ <- dut.regs.access(RegReq {{ addr: 8'h20, write: True, wdata: 32'hDEAD_BEEF, wstrb: 4'hF }});
+      end
+      20: begin
+        let _ <- dut.regs.access(RegReq {{ addr: 8'h10, write: True, wdata: 32'h3, wstrb: 4'hF }}); // host serialize
+      end
+      23: begin
+        let tc <- dut.regs.access(RegReq {{ addr: 8'h24, write: False, wdata: 0, wstrb: 4'hF }});
+        if (tc.rdata != gotCrc) begin
+          $display("FAIL tsi tx_crc=%08h want %08h", tc.rdata, gotCrc); failNow = True;
+        end
+      end
+      default: if (step >= 25) begin""" if host_en else """      default: if (step >= 19) begin"""
 
 (out / f"Tsi{label}Tb.bsv").write_text(f'''package Tsi{label}Tb;
 
@@ -19,7 +37,7 @@ import Tsi::*;
 
 (* synthesize *)
 module mkTsi{label}Tb(Empty);
-  TsiIfc#(8, 32, {mb}) dut <- mkTsi(TsiCfg {{ crcCheck: {str(cc).title()} }});
+  TsiIfc#(8, 32, {mb}) dut <- mkTsi(TsiCfg {{ crcCheck: {str(cc).title()}, host: {str(host_en).title()} }});
   Reg#(Bit#(8)) step <- mkConfigReg(0);
   Reg#(Bool) bad <- mkConfigReg(False);
   Reg#(Bool) irqObs <- mkConfigReg(False);
@@ -79,7 +97,7 @@ module mkTsi{label}Tb(Empty);
           $display("FAIL tsi good st=%08h irq=%b", st.rdata, irqObs); failNow = True;
         end
       end
-      default: if (step >= 19) begin
+{host_checks}
         if (bad || failNow) $finish(1);
         else begin $display("PASS TsiTb"); $finish(0); end
       end

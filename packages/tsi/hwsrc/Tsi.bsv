@@ -7,6 +7,7 @@ import TsiRegs::*;
 
 typedef struct {
   Bool crcCheck;
+  Bool host;
 } TsiCfg deriving (Bits, Eq);
 
 interface TsiIfc#(numeric type aw, numeric type dw, numeric type maxBeats);
@@ -17,12 +18,13 @@ endinterface
 module mkTsi#(TsiCfg cfg)(TsiIfc#(aw, dw, maxBeats))
     provisos (Mul#(TDiv#(dw, 8), 8, dw), Add#(_a, 8, aw), Add#(_w0, 32, dw));
 
-  TsiRegsIfc#(aw, dw) r <- mkTsiRegs;
+  TsiRegsIfc#(aw, dw) r <- mkTsiRegs(TsiRegsCfg { host: cfg.host });
   Integer nMaxB = valueOf(maxBeats);
   Bit#(16) nmb16 = fromInteger(nMaxB);
   Bit#(8) maxB8 = fromInteger(nMaxB);
 
   Reg#(Bit#(32)) crcOutR   <- mkConfigReg(0);
+  Reg#(Bit#(32)) txCrcR    <- mkConfigReg(0);
   Reg#(Bit#(8))  beatsR    <- mkConfigReg(0);
   Reg#(Bit#(8))  commitR   <- mkConfigReg(0);
   Reg#(Bool)     doneR     <- mkConfigReg(False);
@@ -35,9 +37,10 @@ module mkTsi#(TsiCfg cfg)(TsiIfc#(aw, dw, maxBeats))
   (* no_implicit_conditions, fire_when_enabled *)
   rule drive_regs;
     r.arch_id_in(32'h0600_008C);
-    r.cap_in({ 15'b0, pack(cfg.crcCheck), nmb16 });
+    r.cap_in({ 14'b0, pack(cfg.host), pack(cfg.crcCheck), nmb16 });
     r.version_in(32'h0001_0000);
     r.crc_out_in(crcOutR);
+    r.tx_crc_in(cfg.host ? txCrcR : 0);
     r.sts_in({ 12'b0, commitR, beatsR, 1'b0, pack(lenErrR), pack(crcErrR), pack(doneR) });
   endrule
 
@@ -50,6 +53,14 @@ module mkTsi#(TsiCfg cfg)(TsiIfc#(aw, dw, maxBeats))
       doneR   <= True;
       crcErrR <= False;
       lenErrR <= False;
+    end else if (c == 8'h03 && cfg.host) begin
+      // Host-side frame build: serialize tx_hdr/tx_data, emit CRC-32, and validate beat bound
+      Bit#(8) hBeats = { 4'b0, r.tx_hdr[7:4] };
+      txCrcR  <= tsiCrc32(r.tx_data);
+      beatsR  <= clampBeats(hBeats, maxB8);
+      lenErrR <= (hBeats == 0) || (hBeats > maxB8);
+      crcErrR <= False;
+      doneR   <= True;
     end else if (c == 8'h01) begin
       Bit#(8) reqBeats = { 4'b0, r.rx_hdr[7:4] };
       Bit#(8) clamped = clampBeats(reqBeats, maxB8);

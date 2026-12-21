@@ -11,6 +11,7 @@ import Gf2::*;
 
 typedef struct {
   Bool crc;
+  Bool slave;
 } OnewCfg;
 
 interface OnewPins;
@@ -29,7 +30,7 @@ module mkOnew#(OnewCfg cfg)(OnewIfc#(aw, dw))
     provisos (Mul#(TDiv#(dw, 8), 8, dw), Add#(_a, 8, aw), Add#(_b, 1, dw),
               Add#(_c, 3, dw), Add#(_d, 8, dw), Add#(_e, 16, dw), Add#(_f, 32, dw));
 
-  OnewRegsIfc#(aw, dw) r <- mkOnewRegs(OnewRegsCfg { crc: cfg.crc });
+  OnewRegsIfc#(aw, dw) r <- mkOnewRegs(OnewRegsCfg { crc: cfg.crc, slave: cfg.slave });
 
   Wire#(Bit#(1)) owIn <- mkBypassWire;
   // 写脉冲在总线方法之后才有，引擎却要在它之前读 txd：隔一拍，由 CReg 递过去
@@ -62,10 +63,121 @@ module mkOnew#(OnewCfg cfg)(OnewIfc#(aw, dw))
     else if (irqSetW) swIrq <= True;
   endrule
 
+  // ---- 1-Wire Slave / ROM responder (active when cfg.slave && slv_ctrl.en == 1) ----
+  Reg#(Bit#(16))  slvSub   <- mkReg(0);
+  Reg#(UInt#(10)) slvCnt   <- mkReg(0);
+  Reg#(Bit#(3))   slvSt    <- mkReg(0); // 0=Idle, 1=ResetWait, 2=PresWait, 3=PresPulse, 4=CmdRx, 5=RomTx
+  Reg#(UInt#(7))  slvBit   <- mkReg(0);
+  Reg#(Bit#(8))   slvCmdR  <- mkReg(0);
+  Reg#(Bit#(64))  slvRomSh <- mkReg(0);
+  Reg#(Bit#(1))   slvPull  <- mkReg(0);
+  Reg#(Bit#(1))   slvPrev  <- mkReg(1);
+  Reg#(Bool)      slvAct   <- mkReg(False);
+
   rule drive_id;
     r.arch_id_in(32'h0600_000B);
-    r.cap_in({ 31'h0, pack(cfg.crc) });
+    r.cap_in({ 30'h0, pack(cfg.slave), pack(cfg.crc) });
     r.version_in(32'h0001_0000);
+  endrule
+
+  rule slv_engine (cfg.slave);
+    Bool en = (r.slv_ctrl_en == 1);
+    Bool us = (slvSub >= r.tick);
+    slvSub <= us ? 0 : (slvSub + 1);
+    slvPrev <= owIn;
+    if (!en) begin
+      slvSt   <= 0;
+      slvPull <= 0;
+      slvCnt  <= 0;
+      slvAct  <= False;
+    end else begin
+      case (slvSt)
+        0: begin
+          slvPull <= 0;
+          if (slvPrev == 1 && owIn == 0) begin
+            slvSt  <= 1;
+            slvCnt <= 0;
+          end
+        end
+        1: begin
+          if (owIn == 1) begin
+            if (slvCnt >= 380) begin
+              slvSt  <= 2;
+              slvCnt <= 0;
+            end else begin
+              slvSt <= 0;
+            end
+          end else if (us) begin
+            slvCnt <= (slvCnt < 1000) ? (slvCnt + 1) : slvCnt;
+          end
+        end
+        2: begin
+          if (us) begin
+            if (slvCnt >= 29) begin
+              slvSt   <= 3;
+              slvCnt  <= 0;
+              slvPull <= 1;
+            end else slvCnt <= slvCnt + 1;
+          end
+        end
+        3: begin
+          if (us) begin
+            if (slvCnt >= 119) begin
+              slvSt   <= 4;
+              slvCnt  <= 0;
+              slvPull <= 0;
+              slvBit  <= 0;
+              slvCmdR <= 0;
+              r.slv_stat_presence_sent_set(1);
+            end else slvCnt <= slvCnt + 1;
+          end
+        end
+        4: begin
+          // Master write slots: sample 30us after falling edge of owIn
+          if (!slvAct && slvPrev == 1 && owIn == 0) begin
+            slvAct <= True;
+            slvCnt <= 0;
+          end else if (slvAct && us) begin
+            if (slvCnt == 29) begin
+              Bit#(8) nc = {owIn, slvCmdR[7:1]};
+              slvCmdR <= nc;
+              slvAct  <= False;
+              if (slvBit == 7) begin
+                r.slv_stat_cmd_rx_set(1);
+                slvBit <= 0;
+                if (nc == 8'h33) begin
+                  slvRomSh <= { r.slv_rom_hi, r.slv_rom_lo };
+                  slvSt    <= 5;
+                end else begin
+                  slvSt <= 0;
+                end
+              end else begin
+                slvBit <= slvBit + 1;
+              end
+            end else slvCnt <= slvCnt + 1;
+          end
+        end
+        5: begin
+          // Read-ROM (0x33): respond to 64 master read slots (hold low 30us for '0', release for '1')
+          if (!slvAct && slvPrev == 1 && owIn == 0) begin
+            slvAct  <= True;
+            slvCnt  <= 0;
+            slvPull <= ~slvRomSh[0];
+          end else if (slvAct && us) begin
+            if (slvCnt >= 29) begin
+              slvPull  <= 0;
+              slvAct   <= False;
+              slvRomSh <= slvRomSh >> 1;
+              if (slvBit == 63) begin
+                slvBit <= 0;
+                slvSt  <= 0;
+              end else slvBit <= slvBit + 1;
+            end else slvCnt <= slvCnt + 1;
+          end
+        end
+        default: slvSt <= 0;
+      endcase
+    end
   endrule
 
   rule mark;
@@ -74,7 +186,7 @@ module mkOnew#(OnewCfg cfg)(OnewIfc#(aw, dw))
 
   // 节拍、开始与推进写的是同一批寄存器，所以合成一条规则。时隙开头把节拍清零，
   // 拉低的时长于是正好是 low × (tick + 1) 拍
-  rule engine;
+  rule engine (!(cfg.slave && r.slv_ctrl_en == 1));
     Timing tm = timing(slot);
     pend[0] <= tagged Invalid;   // 忙着的时候写进来的命令不算
     if (!busy) begin
@@ -133,6 +245,7 @@ module mkOnew#(OnewCfg cfg)(OnewIfc#(aw, dw))
     r.status_presence_in(pres);
     r.rxd_in(rx);
     r.crc_in(crcFinal(crc8MaximDow, crcR));
+    r.slv_stat_last_cmd_in(cfg.slave ? slvCmdR : 0);
   endrule
 
   interface RegIf regs;
@@ -147,10 +260,13 @@ module mkOnew#(OnewCfg cfg)(OnewIfc#(aw, dw))
     endmethod
   endinterface
   interface OnewPins pins;
-    method Bit#(1) ow_pull = (busy && t < timing(slot).low) ? 1 : 0;
+    method Bit#(1) ow_pull = (cfg.slave && r.slv_ctrl_en == 1)
+        ? slvPull
+        : ((busy && t < timing(slot).low) ? 1 : 0);
     method Action ow_in(Bit#(1) v); owIn._write(v); endmethod
   endinterface
-  method Bool irq = (r.status_done == 1 || swIrq) && r.ctrl_ien == 1;
+  method Bool irq = ((r.status_done == 1 || swIrq) && r.ctrl_ien == 1)
+                 || (cfg.slave && r.slv_ctrl_ien == 1 && (r.slv_stat_presence_sent == 1 || r.slv_stat_cmd_rx == 1));
 endmodule
 
 endpackage

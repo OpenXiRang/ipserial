@@ -1,0 +1,16 @@
+[tasks]
+bmc
+
+[options]
+bmc: mode bmc
+depth 16
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal spi_slave_fv.sv
+prep -top spi_slave_fv
+
+[files]
+spi_slave_fv.sv

@@ -25,6 +25,7 @@ cfg = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
 label = cfg.get("label", "")
 knobs = cfg.get("knobs", {})
 crc_on = bool(knobs.get("crc", True))
+slave_on = bool(knobs.get("slave", False))
 
 
 def crc8(data):
@@ -92,7 +93,7 @@ endfunction
 
 (* synthesize *)
 module mkOnew@L@Tb(Empty);
-  OnewIfc#(8, 32) d <- mkOnew(OnewCfg { crc: @CRC@ });
+  OnewIfc#(8, 32) d <- mkOnew(OnewCfg { crc: @CRC@, slave: @SLAVE@ });
 
   // ---- 从机模型 ----
   Reg#(Bool)      present <- mkReg(True);
@@ -319,7 +320,8 @@ endpackage
 txt = (TEMPLATE.replace("@L@", label)
        .replace("@CRCON@", str(crc_on))
        .replace("@CRC@", "True" if crc_on else "False")
-       .replace("@CRCB@", "1" if crc_on else "0")
+       .replace("@SLAVE@", "True" if slave_on else "False")
+       .replace("@CRCB@", str((int(slave_on) << 1) | int(crc_on)))
        .replace("@ROMBITS@", f"{rom_bits:016X}")
        .replace("@ROMCASES@", rom_cases)
        .replace("@CRCMID@", crc_mid)
@@ -330,4 +332,100 @@ txt = (TEMPLATE.replace("@L@", label)
        .replace("@STATUS@", f"{STATUS:02X}").replace("@RXD@", f"{RXD:02X}"))
 
 (out / f"Onew{label}Tb.bsv").write_text(txt, encoding="utf-8")
-print(f"  onew 行为测试台就位：crc={crc_on}，ROM 号 {' '.join(f'{b:02X}' for b in ROM)}")
+print(f"  onew 行为测试台就位：crc={crc_on} slave={slave_on}，ROM 号 {' '.join(f'{b:02X}' for b in ROM)}")
+
+if slave_on:
+    slv_tb = f'''package Onew{label}Tb;
+
+import StmtFSM::*;
+import ConfigReg::*;
+import RegIf::*;
+import Onew::*;
+
+(* synthesize *)
+module mkOnew{label}Tb(Empty);
+  OnewIfc#(8, 32) mst <- mkOnew(OnewCfg {{ crc: True, slave: False }});
+  OnewIfc#(8, 32) slv <- mkOnew(OnewCfg {{ crc: True, slave: True }});
+
+  rule bus;
+    Bit#(1) line = (mst.pins.ow_pull == 1 || slv.pins.ow_pull == 1) ? 0 : 1;
+    mst.pins.ow_in(line);
+    slv.pins.ow_in(line);
+  endrule
+
+  Reg#(Bool)      bad   <- mkReg(False);
+  Reg#(Bit#(32))  rdR   <- mkReg(0);
+  Reg#(Bool)      busyR <- mkReg(False);
+  Reg#(UInt#(4))  i     <- mkReg(0);
+  Reg#(UInt#(32)) cyc   <- mkConfigReg(0);
+
+  function Action wrM(Bit#(8) a, Bit#(32) v) = action
+    let _ <- mst.regs.access(RegReq {{ addr: a, write: True, wdata: v, wstrb: 4'hF }});
+  endaction;
+  function Action wrS(Bit#(8) a, Bit#(32) v) = action
+    let _ <- slv.regs.access(RegReq {{ addr: a, write: True, wdata: v, wstrb: 4'hF }});
+  endaction;
+  function Action rdM(Bit#(8) a) = action
+    let x <- mst.regs.access(RegReq {{ addr: a, write: False, wdata: 0, wstrb: 4'hF }});
+    rdR <= x.rdata;
+  endaction;
+  function Action rdS(Bit#(8) a) = action
+    let x <- slv.regs.access(RegReq {{ addr: a, write: False, wdata: 0, wstrb: 4'hF }});
+    rdR <= x.rdata;
+  endaction;
+  function Stmt opM(Bit#(32) code) = seq
+    wrM(8'h0C, code);
+    delay(3);
+    busyR <= True;
+    while (busyR) action
+      let x <- mst.regs.access(RegReq {{ addr: 8'h10, write: False, wdata: 0, wstrb: 4'hF }});
+      busyR <= x.rdata[0] == 1;
+    endaction
+  endseq;
+
+  Stmt test = seq
+    wrM(8'h04, 0);
+    wrS(8'h04, 0);
+    wrS(8'h28, 32'h5C3B_A228);
+    wrS(8'h2C, 32'hA500_0001);
+    wrS(8'h24, 32'h3); // en=1, ien=1
+
+    opM(0); // Reset
+    rdM(8'h10);
+    action if (rdR[1] != 1) begin $display("FAIL b2b presence missing"); bad <= True; end endaction
+    rdS(8'h30);
+    action if (rdR[0] != 1) begin $display("FAIL slv presence_sent=0"); bad <= True; end endaction
+    action if (!slv.irq) begin $display("FAIL slv irq low"); bad <= True; end endaction
+
+    wrM(8'h08, 32'h33); // Read ROM
+    opM(3);
+    rdS(8'h30);
+    action if (rdR[1] != 1 || rdR[15:8] != 8'h33) begin $display("FAIL slv cmd_rx st=%08h", rdR); bad <= True; end endaction
+
+    opM(4); rdM(8'h14);
+    action if (rdR[7:0] != 8'h28) begin $display("FAIL rom[0]=%02h want 28", rdR[7:0]); bad <= True; end endaction
+    opM(4); rdM(8'h14);
+    action if (rdR[7:0] != 8'hA2) begin $display("FAIL rom[1]=%02h want A2", rdR[7:0]); bad <= True; end endaction
+    opM(4); rdM(8'h14);
+    action if (rdR[7:0] != 8'h3B) begin $display("FAIL rom[2]=%02h want 3B", rdR[7:0]); bad <= True; end endaction
+    opM(4); rdM(8'h14);
+    action if (rdR[7:0] != 8'h5C) begin $display("FAIL rom[3]=%02h want 5C", rdR[7:0]); bad <= True; end endaction
+
+    wrS(8'h30, 32'h3);
+    action if (slv.irq) begin $display("FAIL slv irq not cleared"); bad <= True; end endaction
+  endseq;
+
+  FSM fsm <- mkFSM(test);
+  Reg#(Bool) started <- mkReg(False);
+  rule go (!started); started <= True; fsm.start; endrule
+  rule tick_; cyc <= cyc + 1; if (cyc > 100000) begin $display("TIMEOUT"); $finish(1); end endrule
+  rule fin (started && fsm.done);
+    if (bad) $display("FAILED");
+    else $display("PASS onew slave back-to-back reset, presence, Read ROM 0x33, and IRQ");
+    $finish(bad ? 1 : 0);
+  endrule
+endmodule
+
+endpackage
+'''
+    (out / f"Onew{label}Tb.bsv").write_text(slv_tb, encoding="utf-8")

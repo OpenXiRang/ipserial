@@ -55,6 +55,21 @@ regs:
     offset: 0x30
     desc: Write 1 to clear pending alert and OOB count
     fields: [{ name: val, width: 32, sw: w, hw: na, swmod: true, wrdata: true, reset: 0 }]
+  - name: periph_rx
+    offset: 0x34
+    desc: Captured Peripheral channel request word (Put_IOWr/Put_MemWr)
+    feature: target
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: periph_rsp
+    offset: 0x38
+    desc: Target responder status ([7:0] rsp_code, [8] vw_echoed, [9] oob_acked, [23:16] req_cnt)
+    feature: target
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: tgt_ctrl
+    offset: 0x3C
+    desc: Target control ([0] tgt_en, [1] vw_echo, [2] oob_ack, [7:4] rsp_code)
+    feature: target
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
   - name: arch_id
     offset: 0xF4
     desc: Architecture identifier

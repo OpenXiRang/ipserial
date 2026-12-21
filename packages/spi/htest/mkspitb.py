@@ -27,6 +27,8 @@ lines = int(k.get("lines", 1))
 loopback_en = bool(k.get("loopback", False))
 dma_req = bool(k.get("dmaReq", False))
 xip_en = bool(k.get("xip", False))
+role = str(k.get("role", "master"))
+role_bits = {"master": 0, "slave": 1, "dual": 2}[role]
 multi = lines > 1          # 多线共享一组双向 IO，单线是分开的 MOSI 与 MISO
 STEPS = -(-8 // lines)     # 一帧八位要走几拍
 iow = max(2, lines)        # 单线要 MOSI 与 MISO 两根，多线是共享的一组
@@ -484,7 +486,8 @@ module mkSpi{label}Tb(Empty);
   SpiIfc#(8, 32, {depth}, {csw}, {lines}) sp <- mkSpi(SpiCfg {{
       loopback: {"True" if loopback_en else "False"},
       dmaReq: {"True" if dma_req else "False"},
-      xip: {"True" if xip_en else "False"} }});
+      xip: {"True" if xip_en else "False"},
+      role: "{role}" }});
 
   Reg#(Phase)    ph   <- mkReg(Setup);
   Reg#(Bit#(16)) s    <- mkReg(0);
@@ -875,7 +878,7 @@ module mkSpi{label}Tb(Empty);
     Bit#(8) f8 = fromInteger({depth});
     Bit#(8) c8 = fromInteger({csw});
     Bit#(8) l8 = fromInteger({lines});
-    Bit#(32) wantCap = {{ f8, c8, l8, 5'h0,
+    Bit#(32) wantCap = {{ f8, c8, l8, 3'h0, 2'd{role_bits},
       1'b{"1" if xip_en else "0"}, 1'b{"1" if dma_req else "0"}, 1'b{"1" if loopback_en else "0"} }};
     if (x.rdata != wantCap) begin
       $display("FAIL cap=%08h, want %08h", x.rdata, wantCap);
@@ -1085,4 +1088,237 @@ endpackage
 '''
 
 (out / f"Spi{label}Tb.bsv").write_text(txt, encoding="utf-8")
-print(f"  spi 自环 {NSEND} 字节：fifoDepth={depth} csWidth={csw} lines={lines}")
+print(f"  spi 自环 {NSEND} 字节：fifoDepth={depth} csWidth={csw} lines={lines} role={role}")
+
+if role == "slave":
+    slave_tb = f'''package Spi{label}Tb;
+
+import StmtFSM::*;
+import RegIf::*;
+import Spi::*;
+
+(* synthesize *)
+module mkSpi{label}Tb(Empty);
+  SpiIfc#(8, 32, {depth}, {csw}, {lines}) slv <- mkSpi(SpiCfg {{
+      loopback: False, dmaReq: False, xip: False, role: "slave" }});
+  SpiIfc#(8, 32, {depth}, {csw}, {lines}) mst <- mkSpi(SpiCfg {{
+      loopback: False, dmaReq: False, xip: False, role: "master" }});
+
+  rule wire_bus;
+    Bit#({iow}) mo = mst.pins.io_o;
+    Bit#({iow}) so = slv.slv.io_o;
+    slv.slv.slave_in(mst.pins.sck, mst.pins.cs_n[0], mo);
+    mst.pins.io_i({"so" if multi else "{so[1], 1'b0}"});
+  endrule
+
+  Reg#(Bit#(32)) rv  <- mkReg(0);
+  Reg#(Bool)     bad <- mkReg(False);
+  Reg#(Bit#(32)) cyc <- mkReg(0);
+
+  function Action wrS(Bit#(8) a, Bit#(32) d) = action
+    let _ <- slv.regs.access(RegReq {{ addr: a, write: True, wdata: d, wstrb: 4'hF }});
+  endaction;
+  function Action wrM(Bit#(8) a, Bit#(32) d) = action
+    let _ <- mst.regs.access(RegReq {{ addr: a, write: True, wdata: d, wstrb: 4'hF }});
+  endaction;
+  function Action rdS(Bit#(8) a) = action
+    let x <- slv.regs.access(RegReq {{ addr: a, write: False, wdata: 0, wstrb: 4'hF }});
+    rv <= x.rdata;
+  endaction;
+  function Action rdM(Bit#(8) a) = action
+    let x <- mst.regs.access(RegReq {{ addr: a, write: False, wdata: 0, wstrb: 4'hF }});
+    rv <= x.rdata;
+  endaction;
+  function Action chk(String what, Bit#(32) got, Bit#(32) want) = action
+    if (got != want) begin
+      $display("FAIL %s: got %08h want %08h", what, got, want);
+      bad <= True;
+    end
+  endaction;
+
+  Stmt test = seq
+    // Verify arch_id & cap (role=slave -> roleBits=1 in bits [4:3])
+    rdS(8'hF4); chk("arch_id", rv, 32'h0600_0005);
+    rdS(8'hF8); chk("cap_role_slave", (rv >> 3) & 32'h3, 1);
+    chk("idle_io_oe_zero", zeroExtend(slv.slv.io_oe), 0);
+
+    // Master <-> Slave across all 4 CPOL/CPHA modes (0..3)
+    wrM(8'h00, 4); // sckdiv = 4
+    wrM(8'h18, 0); // AUTO cs
+
+    // Mode 0: cpol=0, cpha=0
+    wrS(8'h84, 32'h81); // en=1, ien=1, cpol=0, cpha=0
+    wrS(8'h88, 32'h5A);
+    wrM(8'h04, 32'h0);
+    wrM(8'h48, 32'hA5);
+    delay(400);
+    rdS(8'h90); chk("m0_frame_done", (rv >> 1) & 1, 1);
+    chk("m0_irq_hi", zeroExtend(pack(slv.irq)), 1);
+    rdS(8'h8C); chk("m0_slv_rx", rv & 32'h8000_00FF, 32'hA5);
+    rdM(8'h4C); chk("m0_mst_rx", rv & 32'h8000_00FF, 32'h5A);
+    wrS(8'h90, 32'h0E); // W1C
+    chk("m0_irq_lo", zeroExtend(pack(slv.irq)), 0);
+
+    // Mode 1: cpol=0, cpha=1
+    wrS(8'h84, 32'h91); // en=1, ien=1, cpha=1
+    wrS(8'h88, 32'h3C);
+    wrM(8'h04, 32'h1);
+    wrM(8'h48, 32'hC3);
+    delay(400);
+    rdS(8'h8C); chk("m1_slv_rx", rv & 32'h8000_00FF, 32'hC3);
+    rdM(8'h4C); chk("m1_mst_rx", rv & 32'h8000_00FF, 32'h3C);
+    wrS(8'h90, 32'h0E);
+
+    // Mode 2: cpol=1, cpha=0
+    wrS(8'h84, 32'hA1); // en=1, ien=1, cpol=1
+    wrS(8'h88, 32'h96);
+    wrM(8'h04, 32'h2);
+    wrM(8'h48, 32'h69);
+    delay(400);
+    rdS(8'h8C); chk("m2_slv_rx", rv & 32'h8000_00FF, 32'h69);
+    rdM(8'h4C); chk("m2_mst_rx", rv & 32'h8000_00FF, 32'h96);
+    wrS(8'h90, 32'h0E);
+
+    // Mode 3: cpol=1, cpha=1
+    wrS(8'h84, 32'hB1); // en=1, ien=1, cpol=1, cpha=1
+    wrS(8'h88, 32'h7E);
+    wrM(8'h04, 32'h3);
+    wrM(8'h48, 32'hE7);
+    delay(400);
+    rdS(8'h8C); chk("m3_slv_rx", rv & 32'h8000_00FF, 32'hE7);
+    rdM(8'h4C); chk("m3_mst_rx", rv & 32'h8000_00FF, 32'h7E);
+    wrS(8'h90, 32'h0E);
+
+    // Multi-byte held CS + tx_under check when slave TX FIFO is empty
+    wrS(8'h84, 32'h81);
+    wrS(8'h88, 32'h11);
+    wrS(8'h88, 32'h22);
+    wrM(8'h04, 32'h0);
+    wrM(8'h18, 2); // HOLD
+    wrM(8'h48, 32'hD1);
+    wrM(8'h48, 32'hD2);
+    delay(800);
+    rdS(8'h8C); chk("mb_slv_rx0", rv & 32'h8000_00FF, 32'hD1);
+    rdS(8'h8C); chk("mb_slv_rx1", rv & 32'h8000_00FF, 32'hD2);
+    rdM(8'h4C); chk("mb_mst_rx0", rv & 32'h8000_00FF, 32'h11);
+    rdM(8'h4C); chk("mb_mst_rx1", rv & 32'h8000_00FF, 32'h22);
+    wrM(8'h18, 0); // Release CS
+    delay(100);
+    chk("post_io_oe_zero", zeroExtend(slv.slv.io_oe), 0);
+
+    // Trigger tx_under with empty slave TX FIFO
+    wrS(8'h90, 32'h0E);
+    wrM(8'h48, 32'h55);
+    delay(400);
+    rdS(8'h90); chk("tx_under_flag", (rv >> 2) & 1, 1);
+  endseq;
+
+  FSM fsm <- mkFSM(test);
+  Reg#(Bool) started <- mkReg(False);
+  rule go (!started); started <= True; fsm.start; endrule
+  rule tick; cyc <= cyc + 1; if (cyc > 200000) begin $display("TIMEOUT"); $finish(1); end endrule
+  rule fin (started && fsm.done);
+    if (bad) $display("FAILED");
+    else $display("PASS spi slave back-to-back all 4 CPOL/CPHA modes, multi-byte HOLD, tx_under, and Hi-Z");
+    $finish(bad ? 1 : 0);
+  endrule
+endmodule
+
+endpackage
+'''
+    (out / f"Spi{label}Tb.bsv").write_text(slave_tb, encoding="utf-8")
+elif role == "dual":
+    # In dual role, also wire an external slave_in driver for sel_dual=1 sanity check on multi-line
+    dual_tb = f'''package Spi{label}Tb;
+
+import StmtFSM::*;
+import RegIf::*;
+import Spi::*;
+
+(* synthesize *)
+module mkSpi{label}Tb(Empty);
+  SpiIfc#(8, 32, {depth}, {csw}, {lines}) dut <- mkSpi(SpiCfg {{
+      loopback: False, dmaReq: False, xip: False, role: "dual" }});
+  SpiIfc#(8, 32, {depth}, {csw}, {lines}) peer <- mkSpi(SpiCfg {{
+      loopback: False, dmaReq: False, xip: False, role: "master" }});
+
+  Reg#(Bool) usePeer <- mkReg(False);
+  rule wire_bus;
+    Bit#({iow}) dOut = dut.pins.io_o;
+    Bit#({iow}) pOut = peer.pins.io_o;
+    dut.pins.io_i({"dOut" if multi else "{dOut[0], 1'b0}"});
+    dut.slv.slave_in(usePeer ? peer.pins.sck : 0, usePeer ? peer.pins.cs_n[0] : 1, pOut);
+    peer.pins.io_i({"dut.slv.io_o" if multi else "{dut.slv.io_o[1], 1'b0}"});
+  endrule
+
+  Reg#(Bit#(32)) rv  <- mkReg(0);
+  Reg#(Bool)     bad <- mkReg(False);
+  Reg#(Bit#(32)) cyc <- mkReg(0);
+
+  function Action wrD(Bit#(8) a, Bit#(32) d) = action
+    let _ <- dut.regs.access(RegReq {{ addr: a, write: True, wdata: d, wstrb: 4'hF }});
+  endaction;
+  function Action rdD(Bit#(8) a) = action
+    let x <- dut.regs.access(RegReq {{ addr: a, write: False, wdata: 0, wstrb: 4'hF }});
+    rv <= x.rdata;
+  endaction;
+  function Action wrP(Bit#(8) a, Bit#(32) d) = action
+    let _ <- peer.regs.access(RegReq {{ addr: a, write: True, wdata: d, wstrb: 4'hF }});
+  endaction;
+  function Action rdP(Bit#(8) a) = action
+    let x <- peer.regs.access(RegReq {{ addr: a, write: False, wdata: 0, wstrb: 4'hF }});
+    rv <= x.rdata;
+  endaction;
+  function Action chk(String what, Bit#(32) got, Bit#(32) want) = action
+    if (got != want) begin
+      $display("FAIL %s: got %08h want %08h", what, got, want);
+      bad <= True;
+    end
+  endaction;
+
+  Stmt test = seq
+    rdD(8'hF4); chk("arch_id", rv, 32'h0600_0005);
+    rdD(8'hF8); chk("cap_role_dual", (rv >> 3) & 32'h3, 2);
+
+    // Phase 1: Master mode (sel_dual = 0)
+    wrD(8'h00, 3);
+    wrD(8'h40, 32'h0008_0008); // len=8, dir=1 (TX only)
+    wrD(8'h48, 32'hAB);
+    delay(400);
+    rdD(8'h4C); chk("master_tx_only_empty", zeroExtend(rv[31:31]), {1 if multi else 0});
+
+    // Phase 2: Switch to Slave mode (sel_dual = 1) and verify {lines}-line peer->dut transfer
+    usePeer <= True;
+    wrD(8'h84, 32'hC1); // ien=1, sel_dual=1, en=1, dir=0 (RX)
+    wrP(8'h00, 4);
+    wrP(8'h40, 32'h0008_0008); // peer sends 4-line
+    wrP(8'h48, 32'h9C);
+    delay(400);
+    rdD(8'h8C); chk("dual_slv_rx", rv & 32'h8000_00FF, 32'h9C);
+    rdD(8'h90); chk("dual_frame_done", (rv >> 1) & 1, 1);
+{"    rdP(8'h4C);" if not multi else ""}
+
+    // Phase 3: Slave TX -> Peer RX (dir=1 on slave, dir=0 on peer)
+    wrD(8'h90, 32'h0E);
+    wrD(8'h84, 32'hC9); // ien=1, sel_dual=1, dir=1 (TX), en=1
+    wrD(8'h88, 32'h63);
+    wrP(8'h40, 32'h0008_0000); // peer RX
+    wrP(8'h48, 32'h00);
+    delay(400);
+    rdP(8'h4C); chk("dual_peer_rx", rv & 32'h8000_00FF, 32'h63);
+  endseq;
+
+  FSM fsm <- mkFSM(test);
+  Reg#(Bool) started <- mkReg(False);
+  rule go (!started); started <= True; fsm.start; endrule
+  rule tick; cyc <= cyc + 1; if (cyc > 200000) begin $display("TIMEOUT"); $finish(1); end endrule
+  rule fin (started && fsm.done);
+    if (bad) $display("FAILED");
+    else $display("PASS spi dual role master + {lines}-line slave TX/RX switching");
+    $finish(bad ? 1 : 0);
+  endrule
+endmodule
+
+endpackage
+'''
+    (out / f"Spi{label}Tb.bsv").write_text(dual_tb, encoding="utf-8")

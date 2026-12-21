@@ -32,10 +32,16 @@ features:
   crc:
     type: bool
     default: true
+  slave:
+    type: bool
+    default: false
 test:
   unused:
   - irq_set_sw
   - irq_clr_sw
+  extra:
+  - crc: true
+    slave: true
 emit:
 - kind: bsv
   package: Onew

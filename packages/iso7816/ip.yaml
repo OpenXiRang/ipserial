@@ -40,6 +40,10 @@ features:
     type: bool
     default: true
     desc: Enable T=1 block LRC checksum accumulation
+  card:
+    type: bool
+    default: false
+    desc: Enable ISO 7816-3 smartcard card-side ATR and APDU responder
 test:
   unused:
   - tx_byte_wr
@@ -51,6 +55,9 @@ test:
     t1: false
   - fifoDepth: 32
     t1: true
+  - fifoDepth: 16
+    t1: true
+    card: true
 emit:
 - kind: bsv
   package: Iso7816

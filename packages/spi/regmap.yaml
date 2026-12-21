@@ -119,6 +119,38 @@ regs:
     feature: loopback
     fields:
       - { name: loopback, bits: "0:0", sw: rw, hw: r, reset: 0 }
+  - name: slv_ctrl
+    offset: 0x84
+    desc: SPI slave/target mode control
+    fields:
+      - { name: en,       bits: "0:0", sw: rw, hw: r, reset: 0 }
+      - { name: endian,   bits: "2:2", sw: rw, hw: r, reset: 0 }
+      - { name: dir,      bits: "3:3", sw: rw, hw: r, reset: 0 }
+      - { name: cpha,     bits: "4:4", sw: rw, hw: r, reset: 0 }
+      - { name: cpol,     bits: "5:5", sw: rw, hw: r, reset: 0 }
+      - { name: sel_dual, bits: "6:6", sw: rw, hw: r, reset: 0 }
+      - { name: ien,      bits: "7:7", sw: rw, hw: r, reset: 0 }
+  - name: slv_txdata
+    offset: 0x88
+    desc: slave transmit FIFO, write pushes
+    fields:
+      - { name: data, bits: "7:0",   sw: w, hw: r, swmod: true }
+      - { name: full, bits: "31:31", sw: r, hw: w, volatile: true }
+  - name: slv_rxdata
+    offset: 0x8C
+    desc: slave receive FIFO, read pops
+    fields:
+      - { name: data,  bits: "7:0",   sw: r, hw: w, volatile: true, swacc: true }
+      - { name: empty, bits: "31:31", sw: r, hw: w, volatile: true }
+  - name: slv_stat
+    offset: 0x90
+    desc: slave status and sticky error/completion flags
+    fields:
+      - { name: cs_active,  bits: "0:0",  sw: r, hw: w, volatile: true }
+      - { name: frame_done, bits: "1:1",  sw: rw, onwrite: woclr, hw: r, hwset: true, stickybit: true, reset: 0 }
+      - { name: tx_under,   bits: "2:2",  sw: rw, onwrite: woclr, hw: r, hwset: true, stickybit: true, reset: 0 }
+      - { name: rx_over,    bits: "3:3",  sw: rw, onwrite: woclr, hw: r, hwset: true, stickybit: true, reset: 0 }
+      - { name: rx_cnt,     bits: "15:8", sw: r, hw: w, volatile: true }
   - name: arch_id
     offset: 0xF4
     desc: architecture identifier

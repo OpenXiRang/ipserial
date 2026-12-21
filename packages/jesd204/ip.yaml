@@ -39,6 +39,10 @@ features:
     type: bool
     default: true
     desc: Enable JESD204B polynomial 1+x^14+x^15 scrambler
+  rx:
+    type: bool
+    default: false
+    desc: Enable JESD204B RX lane descrambler and sample recovery
 test:
   unused:
   - cmd_wr
@@ -48,6 +52,9 @@ test:
     scramble: false
   - lanes: 8
     scramble: true
+  - lanes: 4
+    scramble: true
+    rx: true
 emit:
 - kind: bsv
   package: Jesd204

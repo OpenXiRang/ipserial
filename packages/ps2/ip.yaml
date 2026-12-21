@@ -29,10 +29,16 @@ features:
   tx:
     type: bool
     default: true
+  device:
+    type: bool
+    default: false
 test:
   unused:
   - irq_set_sw
   - irq_clr_sw
+  extra:
+  - tx: true
+    device: true
 emit:
 - kind: bsv
   package: Ps2

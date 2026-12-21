@@ -55,6 +55,13 @@ features:
   xip:
     type: bool
     default: false
+  role:
+    type: choice
+    values:
+    - master
+    - slave
+    - dual
+    default: master
 test:
   unused:
   - fmt_proto
@@ -75,6 +82,14 @@ test:
     loopback: true
     dmaReq: false
     xip: true
+  - fifoDepth: 8
+    csWidth: 1
+    lines: 1
+    role: slave
+  - fifoDepth: 8
+    csWidth: 2
+    lines: 4
+    role: dual
 emit:
 - kind: bsv
   package: Spi
@@ -100,6 +115,13 @@ emit:
     - 32
     when:
       xip: true
+  - name: slv
+    type: SpiSlavePins
+    targs:
+    - knob: lines
+      min: 2
+    when:
+      role: [slave, dual]
 - kind: verilog-flat
   bus: apb4
 deps:

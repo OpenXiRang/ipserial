@@ -40,6 +40,10 @@ features:
     type: bool
     default: true
     desc: Enforce GF(2) CRC-32 check before committing received frames
+  host:
+    type: bool
+    default: false
+    desc: Enable TSI Host-side request frame serializer and response checker
 test:
   unused:
   - cmd_wr
@@ -49,6 +53,9 @@ test:
     crcCheck: false
   - maxBeats: 16
     crcCheck: true
+  - maxBeats: 8
+    crcCheck: true
+    host: true
 emit:
 - kind: bsv
   package: Tsi
