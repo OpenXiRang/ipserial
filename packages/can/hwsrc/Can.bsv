@@ -43,13 +43,57 @@ UInt#(4) lecBit1  = 4;   // 发隐性见显性
 UInt#(4) lecBit0  = 5;   // 发显性见隐性
 UInt#(4) lecCrc   = 6;
 
+// Pure-BSV explicitly reset ring buffer (avoids uninitialized SizedFIFO.v X-bits in unbounded PDR formal proof).
+module mkCanRxFifo#(Integer depth)(FIFOF#(Frame));
+  Vector#(8, Reg#(Frame)) bufR <- replicateM(mkReg(unpack(0)));
+  Reg#(UInt#(4)) headR <- mkReg(0);
+  Reg#(UInt#(4)) tailR <- mkReg(0);
+  Reg#(UInt#(4)) cntR  <- mkReg(0);
+  UInt#(4) cap = fromInteger(depth);
+
+  method Bool notFull = (cntR < cap);
+  method Bool notEmpty = (cntR != 0);
+  method Frame first;
+    Bit#(3) idx = pack(headR)[2:0];
+    return (idx == 0) ? bufR[0] :
+           (idx == 1) ? bufR[1] :
+           (idx == 2) ? bufR[2] :
+           (idx == 3) ? bufR[3] :
+           (idx == 4) ? bufR[4] :
+           (idx == 5) ? bufR[5] :
+           (idx == 6) ? bufR[6] : bufR[7];
+  endmethod
+  method Action enq(Frame x);
+    Bit#(3) idx = pack(tailR)[2:0];
+    if      (idx == 0) bufR[0] <= x;
+    else if (idx == 1) bufR[1] <= x;
+    else if (idx == 2) bufR[2] <= x;
+    else if (idx == 3) bufR[3] <= x;
+    else if (idx == 4) bufR[4] <= x;
+    else if (idx == 5) bufR[5] <= x;
+    else if (idx == 6) bufR[6] <= x;
+    else               bufR[7] <= x;
+    tailR <= (tailR + 1 >= cap) ? 0 : (tailR + 1);
+    cntR  <= cntR + 1;
+  endmethod
+  method Action deq;
+    headR <= (headR + 1 >= cap) ? 0 : (headR + 1);
+    cntR  <= cntR - 1;
+  endmethod
+  method Action clear;
+    headR <= 0;
+    tailR <= 0;
+    cntR  <= 0;
+  endmethod
+endmodule
+
 module mkCan#(CanCfg cfg)(CanIfc#(aw, dw))
     provisos (Mul#(TDiv#(dw, 8), 8, dw), Add#(_a, 8, aw), Add#(_b, 1, dw),
               Add#(_c, 2, dw), Add#(_d, 3, dw), Add#(_e, 4, dw), Add#(_f, 8, dw),
               Add#(_g, 9, dw), Add#(_h, 29, dw), Add#(_i, 32, dw));
 
   CanRegsIfc#(aw, dw) r <- mkCanRegs(CanRegsCfg { filter: cfg.filter, fd: cfg.fd });
-  FIFOF#(Frame) rxFifo <- mkUGSizedFIFOF(cfg.fifoDepth);
+  FIFOF#(Frame) rxFifo <- mkCanRxFifo(cfg.fifoDepth);
   Reg#(Bit#(8)) rxCnt  <- mkReg(0);
 
   Wire#(Bit#(1)) rxPin <- mkBypassWire;
@@ -275,7 +319,7 @@ module mkCan#(CanCfg cfg)(CanIfc#(aw, dw))
               nRun = 1; nLastB = s;
               if (zeroExtend(pos) == crcEnd) begin nst = CrcDel; ntx = 1; end
               else if (!isTx) ntx = 1;
-              else ntx = pos < nb ? tb[102 - pos] : crc[14];
+              else ntx = pos < nb ? (tb >> (102 - pos))[0] : crc[14];
             end
           end else begin
             Bool lost = isTx && s != t && t == 1 && arb;
@@ -298,7 +342,7 @@ module mkCan#(CanCfg cfg)(CanIfc#(aw, dw))
               if (zeroExtend(p2) == end2 && r2 != 5) begin nst = CrcDel; ntx = 1; end
               else if (!tx2) ntx = 1;
               else if (r2 == 5) ntx = ~s;
-              else if (p2 < nb2) ntx = tb[102 - p2];
+              else if (p2 < nb2) ntx = (tb >> (102 - p2))[0];
               else ntx = c2[14];
             end
           end
